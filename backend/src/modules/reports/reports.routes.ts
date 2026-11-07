@@ -13,7 +13,7 @@ const reportsRoutes: FastifyPluginAsync = async (fastify) => {
         properties: { shopId: { type: 'string' } },
       },
       response: {
-        200: { type: 'object', properties: { shopId: { type: 'string' }, inventory: { type: 'object' }, financials: { type: 'object' } } },
+        200: { type: 'object', properties: { shopId: { type: 'string' }, inventory: { type: 'object', additionalProperties: true }, financials: { type: 'object', additionalProperties: true } } },
         400: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
       },
     },

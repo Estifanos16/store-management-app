@@ -23,6 +23,25 @@ const itemStatusSchema = z.object({
   reason: z.string().optional(),
 });
 
+// Each physical item gets an opaque, non-guessable QR payload. It contains only
+// a random reference — never prices, tokens, or other sensitive data.
+const generatePublicIdentifier = () =>
+  `ITEM-${Date.now().toString(36).toUpperCase()}-${crypto.randomUUID().replace(/-/g, '').slice(0, 8).toUpperCase()}`;
+
+const generateUniqueQrCode = () =>
+  `QR-${crypto.randomUUID().replace(/-/g, '').slice(0, 32).toUpperCase()}`;
+
+// Sellers may resolve items by QR for sales, but must never receive cost
+// price or staff details. Owners receive the full record.
+const sanitizeItemForSeller = (item: any) => {
+  if (!item || typeof item !== 'object') return item;
+  const { costPrice, createdBy, ...rest } = item;
+  return rest;
+};
+
+const isUniqueViolation = (error: unknown) =>
+  typeof error === 'object' && error !== null && (error as { code?: string }).code === 'P2002';
+
 const itemsRoutes: FastifyPluginAsync = async (fastify) => {
   fastify.get('/items', {
     schema: {
@@ -49,7 +68,7 @@ const itemsRoutes: FastifyPluginAsync = async (fastify) => {
       return;
     }
 
-    await fastify.requireShopAccess(shopId)(request, reply);
+    await fastify.requireShopRole(shopId, ['OWNER'])(request, reply);
     const status = (request.query as any)?.status as string | undefined;
 
     const items = await prisma.item.findMany({
@@ -91,7 +110,7 @@ const itemsRoutes: FastifyPluginAsync = async (fastify) => {
     },
   }, async (request, reply) => {
     const payload = itemCreateSchema.parse(request.body);
-    await fastify.requireShopAccess(payload.shopId)(request, reply);
+    await fastify.requireShopRole(payload.shopId, ['OWNER'])(request, reply);
     const requestUser = (request as any).user as any;
     if (!requestUser) {
       reply.code(401).send({ error: 'Unauthorized', message: 'Authentication required.' });
@@ -104,31 +123,41 @@ const itemsRoutes: FastifyPluginAsync = async (fastify) => {
       return;
     }
 
-    const created = await prisma.$transaction(async (tx: any) => {
-      const records: any[] = [];
-      for (let index = 0; index < payload.quantity; index += 1) {
-        const publicIdentifier = `ITEM-${Date.now()}-${index + 1}`;
-        const uniqueQrCode = `QR-${crypto.randomUUID().replace(/-/g, '').slice(0, 12).toUpperCase()}`;
+    // Retry the whole batch on the (astronomically rare) unique-constraint
+    // collision so one bad draw cannot fail the entire registration.
+    const MAX_ATTEMPTS = 3;
+    let created: any[] = [];
+    for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
+      try {
+        created = await prisma.$transaction(async (tx: any) => {
+          const records: any[] = [];
+          for (let index = 0; index < payload.quantity; index += 1) {
+            const item = await tx.item.create({
+              data: {
+                shopId: payload.shopId,
+                productId: payload.productId,
+                publicIdentifier: generatePublicIdentifier(),
+                uniqueQrCode: generateUniqueQrCode(),
+                costPrice: payload.costPrice,
+                sellingPrice: payload.sellingPrice ?? product.defaultSellingPrice,
+                createdByUserId: payload.createdByUserId ?? requestUser.id,
+                status: 'IN_STOCK',
+              },
+              include: { product: true },
+            });
 
-        const item = await tx.item.create({
-          data: {
-            shopId: payload.shopId,
-            productId: payload.productId,
-            publicIdentifier,
-            uniqueQrCode,
-            costPrice: payload.costPrice,
-            sellingPrice: payload.sellingPrice ?? product.defaultSellingPrice,
-            createdByUserId: payload.createdByUserId ?? requestUser.id,
-            status: 'IN_STOCK',
-          },
-          include: { product: true },
+            records.push(item);
+          }
+
+          return records;
         });
-
-        records.push(item);
+        break;
+      } catch (error) {
+        if (!isUniqueViolation(error) || attempt === MAX_ATTEMPTS - 1) {
+          throw error;
+        }
       }
-
-      return records;
-    });
+    }
 
     reply.code(201).send({ items: created, count: created.length });
   });
@@ -149,7 +178,7 @@ const itemsRoutes: FastifyPluginAsync = async (fastify) => {
         properties: { shopId: { type: 'string' } },
       },
       response: {
-        200: { type: 'object', properties: { item: { type: 'object' } } },
+        200: { type: 'object', properties: { item: { type: 'object', additionalProperties: true } } },
         400: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
         404: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
       },
@@ -162,7 +191,7 @@ const itemsRoutes: FastifyPluginAsync = async (fastify) => {
       return;
     }
 
-    await fastify.requireShopAccess(shopId)(request, reply);
+    await fastify.requireShopRole(shopId, ['OWNER'])(request, reply);
     const item = await prisma.item.findFirst({
       where: { id: itemId, shopId },
       include: {
@@ -199,7 +228,7 @@ const itemsRoutes: FastifyPluginAsync = async (fastify) => {
         },
       },
       response: {
-        200: { type: 'object', properties: { item: { type: 'object' } } },
+        200: { type: 'object', properties: { item: { type: 'object', additionalProperties: true } } },
         401: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
         404: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
       },
@@ -207,7 +236,7 @@ const itemsRoutes: FastifyPluginAsync = async (fastify) => {
   }, async (request, reply) => {
     const { itemId } = request.params as { itemId: string };
     const payload = itemStatusSchema.parse(request.body);
-    await fastify.requireShopAccess(payload.shopId)(request, reply);
+    await fastify.requireShopRole(payload.shopId, ['OWNER'])(request, reply);
     const requestUser = (request as any).user as any;
     if (!requestUser) {
       reply.code(401).send({ error: 'Unauthorized', message: 'Authentication required.' });
@@ -266,7 +295,7 @@ const itemsRoutes: FastifyPluginAsync = async (fastify) => {
         },
       },
       response: {
-        200: { type: 'object', properties: { item: { type: 'object' } } },
+        200: { type: 'object', properties: { item: { type: 'object', additionalProperties: true } } },
         400: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
         404: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
       },
@@ -296,7 +325,8 @@ const itemsRoutes: FastifyPluginAsync = async (fastify) => {
       return;
     }
 
-    reply.send({ item });
+    const role = (request as any).user?.currentShopRole;
+    reply.send({ item: role === 'SELLER' ? sanitizeItemForSeller(item) : item });
   });
 };
 

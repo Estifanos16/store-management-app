@@ -1,5 +1,6 @@
 import * as Print from 'expo-print';
 import { Platform } from 'react-native';
+import QRCode from 'qrcode';
 
 import { LabelData, ReceiptData, PrintOptions } from './types';
 
@@ -10,83 +11,118 @@ export const formatPrice = (price: number): string => {
   return `ETB ${price.toFixed(2)}`;
 };
 
-/**
- * Generate QR code as SVG string for HTML embedding
- */
-const generateQRCodeSVG = (data: string, size: number = 60): string => {
-  // Using a QR code API for HTML embedding since react-native-qrcode-svg is for React Native
-  // This works for web/mobile print HTML
-  // Default size reduced to 60px for smaller QR codes
-  const apiUrl = `https://api.qrserver.com/v1/create-qr-code/?size=${size}x${size}&data=${encodeURIComponent(data)}`;
-  return apiUrl;
-};
+const escapeHtml = (value: string): string =>
+  value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
+const QR_QUIET_ZONE_MODULES = 4;
 
 /**
- * Generate HTML for a single QR label sticker
+ * Render a QR code payload as an inline SVG element for print HTML.
+ * Generated locally with the `qrcode` core library — no network calls and
+ * no third-party QR service sees the payload.
+ */
+const qrPayloadToSvg = (payload: string, widthMm: number): string => {
+  const qr = QRCode.create(payload, { errorCorrectionLevel: 'M' });
+  const { size, data } = qr.modules;
+  const total = size + QR_QUIET_ZONE_MODULES * 2;
+
+  let path = '';
+  for (let row = 0; row < size; row += 1) {
+    for (let col = 0; col < size; col += 1) {
+      if (data[row * size + col]) {
+        path += `M${col + QR_QUIET_ZONE_MODULES} ${row + QR_QUIET_ZONE_MODULES}h1v1h-1z`;
+      }
+    }
+  }
+
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${widthMm}mm" height="${widthMm}mm" viewBox="0 0 ${total} ${total}" shape-rendering="crispEdges"><rect width="${total}" height="${total}" fill="#ffffff"/><path fill="#000000" d="${path}"/></svg>`;
+};
+
+const LABEL_WIDTH_MM = 63;
+const LABEL_HEIGHT_MM = 40;
+const LABEL_QR_SIZE_MM = 24;
+const LABEL_COLUMNS = 3;
+
+/**
+ * Generate HTML for a single QR label sticker.
+ * Sized in millimetres so the output aligns with standard A4 sticker sheets
+ * (3 columns x 7 rows of ~63 x 40 mm labels).
  */
 const generateLabelHTML = (label: LabelData): string => {
-  const qrUrl = generateQRCodeSVG(label.qrCode, 60);
-  
+  const qrSvg = qrPayloadToSvg(label.qrCode, LABEL_QR_SIZE_MM);
+  const name = escapeHtml(label.name);
+  const category = escapeHtml(label.category || 'PRODUCT');
+  const id = escapeHtml(label.id);
+  const serialNumber = label.serialNumber ? escapeHtml(label.serialNumber) : '';
+
   return `
     <div style="
-      width: 150px;
-      height: 180px;
-      border: 2px solid #E2E8F0;
-      border-radius: 6px;
-      padding: 8px;
-      text-align: center;
-      font-family: Arial, sans-serif;
-      background: white;
+      width: ${LABEL_WIDTH_MM}mm;
+      height: ${LABEL_HEIGHT_MM}mm;
+      border: 0.3mm solid #CBD5E1;
+      border-radius: 1.5mm;
+      padding: 2mm;
+      box-sizing: border-box;
       display: flex;
       flex-direction: column;
       align-items: center;
       justify-content: space-between;
-      box-sizing: border-box;
+      background: white;
+      font-family: Arial, sans-serif;
+      overflow: hidden;
+      page-break-inside: avoid;
     ">
-      <div style="width: 100%; text-align: left;">
+      <div style="width: 100%; text-align: center;">
         <div style="
-          font-size: 8px;
+          font-size: 7pt;
           color: #64748B;
           font-weight: 600;
-          margin-bottom: 1px;
-        ">${label.category || 'PRODUCT'}</div>
-        <div style="
-          font-size: 11px;
-          color: #0F172A;
-          font-weight: 700;
-          line-height: 1.1;
+          letter-spacing: 0.3pt;
+          text-transform: uppercase;
+          white-space: nowrap;
           overflow: hidden;
           text-overflow: ellipsis;
-          display: -webkit-box;
-          -webkit-line-clamp: 2;
-          -webkit-box-orient: vertical;
-        ">${label.name}</div>
-      </div>
-      
-      <img 
-        src="${qrUrl}" 
-        style="width: 60px; height: 60px; margin: 4px 0;"
-        alt="QR Code"
-      />
-      
-      <div style="width: 100%;">
+        ">${category}</div>
         <div style="
-          font-size: 12px;
+          font-size: 9pt;
+          color: #0F172A;
+          font-weight: 700;
+          line-height: 1.15;
+          max-height: 10mm;
+          overflow: hidden;
+        ">${name}</div>
+      </div>
+
+      <div style="line-height: 0;">${qrSvg}</div>
+
+      <div style="width: 100%; text-align: center;">
+        <div style="
+          font-size: 10pt;
           color: #0F766E;
           font-weight: 700;
-          margin-bottom: 1px;
         ">${formatPrice(label.price)}</div>
         <div style="
-          font-size: 7px;
+          font-size: 6pt;
           color: #64748B;
           font-family: monospace;
-        ">ID: ${label.id}</div>
-        ${label.serialNumber ? `
+          white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
+        ">ID: ${id}</div>
+        ${serialNumber ? `
           <div style="
-            font-size: 7px;
+            font-size: 6pt;
             color: #64748B;
             font-family: monospace;
-          ">SN: ${label.serialNumber}</div>
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+          ">QR: ${serialNumber}</div>
         ` : ''}
       </div>
     </div>
@@ -98,7 +134,7 @@ const generateLabelHTML = (label: LabelData): string => {
  */
 const generateLabelSheetHTML = (labels: LabelData[]): string => {
   const labelsHTML = labels.map(label => generateLabelHTML(label)).join('');
-  
+
   return `
     <!DOCTYPE html>
     <html>
@@ -109,7 +145,7 @@ const generateLabelSheetHTML = (labels: LabelData[]): string => {
       <style>
         @page {
           size: A4;
-          margin: 10mm;
+          margin: 8mm;
         }
         body {
           margin: 0;
@@ -118,9 +154,9 @@ const generateLabelSheetHTML = (labels: LabelData[]): string => {
         }
         .sheet {
           display: grid;
-          grid-template-columns: repeat(6, 1fr);
-          gap: 6px;
-          padding: 6px;
+          grid-template-columns: repeat(${LABEL_COLUMNS}, ${LABEL_WIDTH_MM}mm);
+          gap: 4mm;
+          justify-content: center;
         }
         @media print {
           .sheet {
@@ -146,7 +182,7 @@ const generateReceiptHTML = (receipt: ReceiptData): string => {
   const itemsHTML = receipt.items.map(item => `
     <tr style="border-bottom: 1px solid #E2E8F0;">
       <td style="padding: 6px 0; font-size: 11px; color: #0F172A;">
-        ${item.name} x${item.quantity}
+        ${escapeHtml(item.name)} x${item.quantity}
       </td>
       <td style="padding: 6px 0; font-size: 11px; color: #0F172A; text-align: right;">
         ${formatPrice(item.total)}
@@ -251,13 +287,13 @@ const generateReceiptHTML = (receipt: ReceiptData): string => {
     <body>
       <div class="receipt">
         <div class="header">
-          <div class="shop-name">${receipt.shopName}</div>
-          ${receipt.shopAddress ? `<div class="shop-info">${receipt.shopAddress}</div>` : ''}
-          ${receipt.shopPhone ? `<div class="shop-info">Tel: ${receipt.shopPhone}</div>` : ''}
+          <div class="shop-name">${escapeHtml(receipt.shopName)}</div>
+          ${receipt.shopAddress ? `<div class="shop-info">${escapeHtml(receipt.shopAddress)}</div>` : ''}
+          ${receipt.shopPhone ? `<div class="shop-info">Tel: ${escapeHtml(receipt.shopPhone)}</div>` : ''}
         </div>
         
         <div class="receipt-number">
-          Receipt #: ${receipt.receiptNumber}<br/>
+          Receipt #: ${escapeHtml(receipt.receiptNumber)}<br/>
           Date: ${new Date(receipt.date).toLocaleString()}
         </div>
         
@@ -280,13 +316,13 @@ const generateReceiptHTML = (receipt: ReceiptData): string => {
           </div>
           <div class="summary-row" style="margin-top: 6px;">
             <span>Payment:</span>
-            <span>${receipt.paymentMethod}</span>
+            <span>${escapeHtml(receipt.paymentMethod)}</span>
           </div>
         </div>
         
         <div class="footer">
           <div class="footer-text">Thank you for your purchase!</div>
-          <div class="footer-text">${new Date().getFullYear()} ${receipt.shopName}</div>
+          <div class="footer-text">${new Date().getFullYear()} ${escapeHtml(receipt.shopName)}</div>
         </div>
       </div>
     </body>

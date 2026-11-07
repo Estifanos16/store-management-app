@@ -15,7 +15,6 @@ import {
 import { useRouter } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { returnsApi } from '@/src/services/api/returnsApi';
-import { itemsApi } from '@/src/services/api/itemsApi';
 import { useAuth } from '@/src/contexts/AuthContext';
 import Colors from '@/constants/Colors';
 import { useColorScheme } from '@/components/useColorScheme';
@@ -56,7 +55,7 @@ export default function ReturnsScreen() {
   const loadItems = async () => {
     if (!currentShop) return;
     try {
-      const data = await itemsApi.getItems(currentShop.id, 'SOLD');
+      const data = await returnsApi.getReturnableItems(currentShop.id);
       setItems(data.items || []);
     } catch (err) {
       console.error('Failed to load items:', err);

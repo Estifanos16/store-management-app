@@ -5,7 +5,8 @@ export interface Item {
   publicIdentifier: string;
   uniqueQrCode: string;
   status: 'IN_STOCK' | 'SOLD' | 'RETURNED' | 'DAMAGED' | 'LOST';
-  costPrice: number;
+  // Stripped by the backend for SELLER-role QR lookups; owners always receive it.
+  costPrice?: number;
   sellingPrice: number;
   registeredAt: string;
   soldAt?: string;
@@ -29,6 +30,6 @@ export interface CreateItemData {
 
 export interface UpdateItemStatusData {
   shopId: string;
-  status: 'IN_STOCK' | 'SOLD' | 'RETURNED' | 'DAMAGED';
+  status: 'IN_STOCK' | 'SOLD' | 'RETURNED' | 'DAMAGED' | 'LOST';
   reason?: string;
 }

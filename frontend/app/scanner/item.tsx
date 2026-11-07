@@ -19,62 +19,37 @@ export default function ScannerItemScreen() {
   const [item, setItem] = useState<any>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [useMock, setUseMock] = useState(false);
+
+  const isOwner = currentShop?.role === 'OWNER';
 
   useEffect(() => {
     loadItem();
   }, [code, currentShop]);
 
   const loadItem = async () => {
-    if (!code) return;
-    
+    if (!code) {
+      setError('No QR code data was provided.');
+      setIsLoading(false);
+      return;
+    }
+
+    if (!currentShop) {
+      setError('No shop selected. Please select a shop first.');
+      setIsLoading(false);
+      return;
+    }
+
     try {
       setIsLoading(true);
       setError(null);
-      
-      // Try real API first if shop is available
-      if (currentShop && !useMock) {
-        try {
-          const data = await itemsApi.getItemByQRCode(code as string, currentShop.id);
-          setItem(data.item);
-        } catch (apiError) {
-          console.log('API lookup failed, falling back to mock:', apiError);
-          // Fall back to mock if API fails
-          setUseMock(true);
-          loadMockItem();
-          return;
-        }
-      } else {
-        // Use mock data
-        loadMockItem();
-      }
+      const data = await itemsApi.getItemByQRCode((code as string).trim(), currentShop.id);
+      setItem(data.item);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load item');
+      setItem(null);
     } finally {
       setIsLoading(false);
     }
-  };
-
-  const loadMockItem = () => {
-    setTimeout(() => {
-      setItem({
-        id: code,
-        publicIdentifier: 'ITEM-001234',
-        name: 'Wireless Mouse',
-        category: 'Electronics',
-        status: 'in_stock',
-        costPrice: 15.00,
-        sellingPrice: 25.00,
-        registeredAt: new Date().toISOString(),
-        product: {
-          id: 'prod-1',
-          name: 'Wireless Mouse',
-          description: 'High-quality wireless mouse with ergonomic design',
-          brand: 'Logitech',
-        },
-      });
-      setIsLoading(false);
-    }, 500);
   };
 
   const handleAddToCart = () => {
@@ -158,15 +133,6 @@ export default function ScannerItemScreen() {
           </TouchableOpacity>
         </View>
 
-        {/* Mock Data Indicator */}
-        {useMock && (
-          <Card style={[styles.mockCard, { backgroundColor: colors.warning + '20' }]}>
-            <Text style={[styles.mockText, { color: colors.warning }]}>
-              ⚠️ Using mock data - QR code not found in inventory
-            </Text>
-          </Card>
-        )}
-
         {/* Item Card */}
         <Card style={styles.itemCard}>
           <View style={styles.itemHeader}>
@@ -180,6 +146,12 @@ export default function ScannerItemScreen() {
             </View>
             <StatusChip status={item.status.toLowerCase()} />
           </View>
+
+          {item.status === 'SOLD' && item.soldAt && (
+            <Text style={[styles.soldNotice, { color: colors.error }]}>
+              This item was already sold on {new Date(item.soldAt).toLocaleString()}.
+            </Text>
+          )}
 
           <View style={styles.divider} />
 
@@ -199,12 +171,14 @@ export default function ScannerItemScreen() {
                 ETB {(item.sellingPrice || 0).toFixed(2)}
               </Text>
             </View>
+          {isOwner && (
             <View style={styles.priceRow}>
               <Text style={[styles.priceLabel, { color: colors.textSecondary }]}>Cost Price</Text>
               <Text style={[styles.costPrice, { color: colors.text }]}>
                 ETB {(item.costPrice || 0).toFixed(2)}
               </Text>
             </View>
+          )}
           </View>
 
           <View style={styles.divider} />
@@ -236,7 +210,7 @@ export default function ScannerItemScreen() {
 
         {/* Action Buttons */}
         <View style={styles.actions}>
-          {item.status === 'in_stock' ? (
+          {item.status === 'IN_STOCK' ? (
             <Button
               title="Add to Cart"
               onPress={handleAddToCart}
@@ -245,7 +219,7 @@ export default function ScannerItemScreen() {
             />
           ) : (
             <Button
-              title="Item Not Available"
+              title={item.status === 'SOLD' ? 'Item Already Sold' : `Item ${item.status.replace('_', ' ').toLowerCase()}`}
               onPress={() => {}}
               disabled
             />
@@ -398,14 +372,9 @@ const styles = StyleSheet.create({
     gap: 12,
     marginTop: 8,
   },
-  mockCard: {
-    padding: 12,
-    marginBottom: 16,
-    borderRadius: 8,
-  },
-  mockText: {
+  soldNotice: {
     fontSize: 13,
     fontWeight: '600',
-    textAlign: 'center',
+    marginTop: 8,
   },
 });

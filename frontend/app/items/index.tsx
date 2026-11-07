@@ -22,6 +22,7 @@ export default function ItemsListScreen() {
   const colorScheme = useColorScheme();
   const colors = Colors[colorScheme];
   const { currentShop } = useAuth();
+  const isOwner = currentShop?.role === 'OWNER';
 
   const [items, setItems] = useState<Item[]>([]);
   const [filteredItems, setFilteredItems] = useState<Item[]>([]);
@@ -85,12 +86,14 @@ export default function ItemsListScreen() {
       </View>
 
       <View style={styles.itemDetails}>
-        <View style={styles.detailRow}>
-          <Text style={[styles.detailLabel, { color: colors.textSecondary }]}>Cost:</Text>
-          <Text style={[styles.detailValue, { color: colors.text }]}>
-            {item.costPrice.toFixed(2)} ETB
-          </Text>
-        </View>
+        {isOwner && (
+          <View style={styles.detailRow}>
+            <Text style={[styles.detailLabel, { color: colors.textSecondary }]}>Cost:</Text>
+            <Text style={[styles.detailValue, { color: colors.text }]}>
+              {item.costPrice != null ? `${item.costPrice.toFixed(2)} ETB` : 'N/A'}
+            </Text>
+          </View>
+        )}
         <View style={styles.detailRow}>
           <Text style={[styles.detailLabel, { color: colors.textSecondary }]}>Selling:</Text>
           <Text style={[styles.detailValue, { color: colors.primary }]}>
@@ -119,12 +122,22 @@ export default function ItemsListScreen() {
     <View style={[styles.container, { backgroundColor: colors.background }]}>
       <View style={styles.header}>
         <Text style={[styles.title, { color: colors.text }]}>Items</Text>
-        <TouchableOpacity
-          style={[styles.addButton, { backgroundColor: colors.primary }]}
-          onPress={() => router.push('/items/register')}
-        >
-          <SymbolView name={{ ios: 'plus', android: 'add', web: 'add' }} tintColor="#FFFFFF" size={20} />
-        </TouchableOpacity>
+        <View style={styles.headerActions}>
+          {isOwner && (
+            <TouchableOpacity
+              style={[styles.iconButton, { borderColor: colors.border }]}
+              onPress={() => router.push('/items/labels')}
+            >
+              <SymbolView name={{ ios: 'printer', android: 'print', web: 'print' }} tintColor={colors.primary} size={20} />
+            </TouchableOpacity>
+          )}
+          <TouchableOpacity
+            style={[styles.addButton, { backgroundColor: colors.primary }]}
+            onPress={() => router.push('/items/register')}
+          >
+            <SymbolView name={{ ios: 'plus', android: 'add', web: 'add' }} tintColor="#FFFFFF" size={20} />
+          </TouchableOpacity>
+        </View>
       </View>
 
       {/* Status Filter */}
@@ -201,6 +214,19 @@ const styles = StyleSheet.create({
   title: {
     fontSize: 24,
     fontWeight: '700',
+  },
+  headerActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  iconButton: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
   },
   addButton: {
     width: 40,

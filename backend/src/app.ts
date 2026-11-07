@@ -39,6 +39,11 @@ declare module 'fastify' {
 
 const getRequestUser = (request: FastifyRequest) => (request as any).user as AuthUser | undefined;
 
+// Auth guards must throw (not reply.send) so route handlers stop executing.
+// The global error handler converts statusCode into the proper HTTP response.
+const httpError = (statusCode: number, message: string) =>
+  Object.assign(new Error(message), { statusCode });
+
 export async function buildServer() {
   const app = Fastify({
     logger: env.NODE_ENV === 'development',
@@ -47,11 +52,10 @@ export async function buildServer() {
   await app.register(jwt, { secret: env.JWT_SECRET });
   app.decorate('prisma', prisma);
 
-  app.decorate('requireAuth', async (request, reply) => {
+  app.decorate('requireAuth', async (request: FastifyRequest, _reply: FastifyReply) => {
     const authHeader = request.headers.authorization;
     if (!authHeader || !authHeader.startsWith('Bearer ')) {
-      reply.code(401).send({ error: 'Unauthorized', message: 'A bearer token is required.' });
-      return;
+      throw httpError(401, 'A bearer token is required.');
     }
 
     try {
@@ -83,28 +87,24 @@ export async function buildServer() {
         })),
       };
     } catch {
-      reply.code(401).send({ error: 'Unauthorized', message: 'Invalid or expired token.' });
-      return;
+      throw httpError(401, 'Invalid or expired token.');
     }
   });
 
-  app.decorate('requireShopAccess', (shopId: string) => async (request, reply) => {
+  app.decorate('requireShopAccess', (shopId: string) => async (request: FastifyRequest, _reply: FastifyReply) => {
     if (!shopId) {
-      reply.code(400).send({ error: 'Bad Request', message: 'shopId is required.' });
-      return;
+      throw httpError(400, 'shopId is required.');
     }
 
-    await app.requireAuth(request, reply);
+    await app.requireAuth(request, _reply);
     const requestUser = getRequestUser(request);
     if (!requestUser) {
-      reply.code(401).send({ error: 'Unauthorized', message: 'Authentication required.' });
-      return;
+      throw httpError(401, 'Authentication required.');
     }
 
     const membership = requestUser.memberships?.find((item: any) => item.shopId === shopId);
     if (!membership) {
-      reply.code(403).send({ error: 'Forbidden', message: 'You do not have access to this shop.' });
-      return;
+      throw httpError(403, 'You do not have access to this shop.');
     }
 
     (request as any).user = {
@@ -114,18 +114,16 @@ export async function buildServer() {
     };
   });
 
-  app.decorate('requireShopRole', (shopId: string, roles: Array<'OWNER' | 'SELLER'>) => async (request, reply) => {
-    await app.requireShopAccess(shopId)(request, reply);
+  app.decorate('requireShopRole', (shopId: string, roles: Array<'OWNER' | 'SELLER'>) => async (request: FastifyRequest, _reply: FastifyReply) => {
+    await app.requireShopAccess(shopId)(request, _reply);
     const requestUser = getRequestUser(request);
     if (!requestUser) {
-      reply.code(401).send({ error: 'Unauthorized', message: 'Authentication required.' });
-      return;
+      throw httpError(401, 'Authentication required.');
     }
 
     const membership = requestUser.memberships?.find((item: any) => item.shopId === shopId);
     if (!membership || !roles.includes(membership.role)) {
-      reply.code(403).send({ error: 'Forbidden', message: 'Insufficient permissions for this action.' });
-      return;
+      throw httpError(403, 'Insufficient permissions for this action.');
     }
   });
 

@@ -102,7 +102,7 @@ const productsRoutes: FastifyPluginAsync = async (fastify) => {
         },
       },
       response: {
-        201: { type: 'object', properties: { product: { type: 'object' } } },
+        201: { type: 'object', properties: { product: { type: 'object', additionalProperties: true } } },
         400: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
       },
     },
@@ -142,7 +142,7 @@ const productsRoutes: FastifyPluginAsync = async (fastify) => {
         properties: { shopId: { type: 'string' } },
       },
       response: {
-        200: { type: 'object', properties: { product: { type: 'object' } } },
+        200: { type: 'object', properties: { product: { type: 'object', additionalProperties: true } } },
         400: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
         404: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
       },
@@ -193,7 +193,7 @@ const productsRoutes: FastifyPluginAsync = async (fastify) => {
         },
       },
       response: {
-        200: { type: 'object', properties: { product: { type: 'object' } } },
+        200: { type: 'object', properties: { product: { type: 'object', additionalProperties: true } } },
         400: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
         404: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
       },

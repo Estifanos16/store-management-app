@@ -1,11 +1,12 @@
 import React, { useState } from 'react';
 import { View, Text, StyleSheet, ActivityIndicator, Alert, ScrollView, TouchableOpacity, TextInput } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { itemsApi } from '@/src/services/api/itemsApi';
 import { useAuth } from '@/src/contexts/AuthContext';
 import Colors from '@/constants/Colors';
 import { useColorScheme } from '@/components/useColorScheme';
 import { Button, Card, StatusChip } from '@/src/components/common';
+import { PrintPreviewScreen, LabelData } from '@/src/features/printer';
 
 const STATUS_OPTIONS = ['IN_STOCK', 'SOLD', 'RETURNED', 'DAMAGED', 'LOST'];
 
@@ -14,13 +15,26 @@ export default function ItemDetailScreen() {
   const colorScheme = useColorScheme();
   const colors = Colors[colorScheme];
   const { currentShop } = useAuth();
-  const { itemId } = router.useLocalSearchParams() as { itemId: string };
+  const { itemId } = useLocalSearchParams() as { itemId: string };
 
   const [item, setItem] = useState<any>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isUpdating, setIsUpdating] = useState(false);
   const [newStatus, setNewStatus] = useState('');
   const [reason, setReason] = useState('');
+  const [showLabelPreview, setShowLabelPreview] = useState(false);
+
+  const isOwner = currentShop?.role === 'OWNER';
+
+  const labelData: LabelData | null = item
+    ? {
+        id: item.publicIdentifier,
+        name: item.product?.name ?? 'Unknown Product',
+        price: item.sellingPrice ?? item.product?.defaultSellingPrice ?? 0,
+        qrCode: item.uniqueQrCode,
+        serialNumber: item.uniqueQrCode,
+      }
+    : null;
 
   const loadItem = async () => {
     if (!currentShop || !itemId) return;
@@ -57,10 +71,31 @@ export default function ItemDetailScreen() {
     }
   };
 
+  if (showLabelPreview && labelData) {
+    return (
+      <PrintPreviewScreen
+        type="labels"
+        data={[labelData]}
+        onClose={() => setShowLabelPreview(false)}
+      />
+    );
+  }
+
   if (isLoading) {
     return (
       <View style={[styles.container, { backgroundColor: colors.background }]}>
         <ActivityIndicator size="large" color={colors.primary} />
+      </View>
+    );
+  }
+
+  if (!item) {
+    return (
+      <View style={[styles.container, { backgroundColor: colors.background }]}>
+        <View style={styles.centered}>
+          <Text style={[styles.value, { color: colors.text }]}>Item not found.</Text>
+          <Button title="Go Back" onPress={() => router.back()} variant="outline" />
+        </View>
       </View>
     );
   }
@@ -82,12 +117,31 @@ export default function ItemDetailScreen() {
           <Text style={[styles.label, { color: colors.textSecondary }]}>Status:</Text>
           <StatusChip status={item?.status.toLowerCase()} />
           
-          <Text style={[styles.label, { color: colors.textSecondary }]}>Cost Price:</Text>
-          <Text style={[styles.value, { color: colors.text }]}>{item?.costPrice} ETB</Text>
-          
+          {isOwner && (
+            <>
+              <Text style={[styles.label, { color: colors.textSecondary }]}>Cost Price:</Text>
+              <Text style={[styles.value, { color: colors.text }]}>{item?.costPrice != null ? `${item.costPrice} ETB` : 'N/A'}</Text>
+            </>
+          )}
+
           <Text style={[styles.label, { color: colors.textSecondary }]}>Selling Price:</Text>
           <Text style={[styles.value, { color: colors.text }]}>{item?.sellingPrice || 'N/A'} ETB</Text>
         </Card>
+
+        {isOwner && (
+          <Card style={styles.card}>
+            <Text style={[styles.sectionTitle, { color: colors.text }]}>QR Label</Text>
+            <Text style={[styles.label, { color: colors.textSecondary }]}>
+              Reprint this item&rsquo;s label using its original QR code.
+            </Text>
+            <Button
+              title="Print / Reprint Label"
+              onPress={() => setShowLabelPreview(true)}
+              variant="outline"
+              icon={{ ios: 'printer', android: 'print', web: 'print' }}
+            />
+          </Card>
+        )}
 
         <Card style={styles.card}>
           <Text style={[styles.sectionTitle, { color: colors.text }]}>Update Status</Text>
@@ -195,5 +249,12 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     marginBottom: 16,
     minHeight: 40,
+  },
+  centered: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 32,
+    gap: 16,
   },
 });

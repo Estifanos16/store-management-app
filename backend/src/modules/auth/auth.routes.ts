@@ -93,7 +93,7 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
         },
       },
       response: {
-        201: { type: 'object', properties: { accessToken: { type: 'string' }, refreshToken: { type: 'string' }, user: { type: 'object' } } },
+        201: { type: 'object', properties: { accessToken: { type: 'string' }, refreshToken: { type: 'string' }, user: { type: 'object', additionalProperties: true } } },
         400: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
         409: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
       },
@@ -157,7 +157,7 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
         },
       },
       response: {
-        200: { type: 'object', properties: { accessToken: { type: 'string' }, refreshToken: { type: 'string' }, user: { type: 'object' } } },
+        200: { type: 'object', properties: { accessToken: { type: 'string' }, refreshToken: { type: 'string' }, user: { type: 'object', additionalProperties: true } } },
         401: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
       },
     },

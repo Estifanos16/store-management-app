@@ -1,6 +1,7 @@
-import { StyleSheet, View, Text, ScrollView, ActivityIndicator, Alert } from 'react-native';
+import { StyleSheet, View, Text, ScrollView, Alert } from 'react-native';
 import { useState } from 'react';
 import { SymbolView } from 'expo-symbols';
+import QRCode from 'react-native-qrcode-svg';
 
 import Colors from '@/constants/Colors';
 import { useColorScheme } from '@/components/useColorScheme';
@@ -81,10 +82,11 @@ export function PrintPreviewScreen({ type, data, onClose }: PrintPreviewScreenPr
                 {label.name}
               </Text>
               <View style={styles.qrPlaceholder}>
-                <SymbolView
-                  name={{ ios: 'qrcode', android: 'qr_code', web: 'qr_code' }}
-                  tintColor={colors.primary}
-                  size={60}
+                <QRCode
+                  value={label.qrCode}
+                  size={72}
+                  backgroundColor="white"
+                  color="black"
                 />
               </View>
               <Text style={[styles.labelPrice, { color: colors.primary }]}>
@@ -232,7 +234,7 @@ export function PrintPreviewScreen({ type, data, onClose }: PrintPreviewScreenPr
           />
           <Text style={[styles.infoText, { color: colors.textSecondary }]}>
             {type === 'labels'
-              ? 'Labels will be printed in a 3-column grid layout suitable for A4 sheets or thermal printers.'
+              ? 'Labels print on A4 sticker sheets in a 3-column grid (63 x 40 mm labels). QR codes encode the item reference only.'
               : 'Receipt is formatted for 80mm thermal printers. For standard printers, it will be centered on the page.'}
           </Text>
         </Card>

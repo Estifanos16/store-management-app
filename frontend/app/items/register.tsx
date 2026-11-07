@@ -72,15 +72,18 @@ export default function ItemRegistrationScreen() {
         sellingPrice: sellingPrice ? parseFloat(sellingPrice) : undefined,
       });
 
+      const ids = result.items.map((item) => item.id).join(',');
       Alert.alert('Success', `Successfully registered ${result.count} items`, [
         {
-          text: 'OK',
+          text: 'Print Labels',
           onPress: () => {
-            setProductId('');
-            setQuantity('1');
-            setCostPrice('');
-            setSellingPrice('');
+            resetForm();
+            router.push(`/items/labels?ids=${ids}`);
           },
+        },
+        {
+          text: 'OK',
+          onPress: resetForm,
         },
       ]);
     } catch (error) {
@@ -88,6 +91,13 @@ export default function ItemRegistrationScreen() {
     } finally {
       setIsLoading(false);
     }
+  };
+
+  const resetForm = () => {
+    setProductId('');
+    setQuantity('1');
+    setCostPrice('');
+    setSellingPrice('');
   };
 
   const selectedProduct = products.find(p => p.id === productId);

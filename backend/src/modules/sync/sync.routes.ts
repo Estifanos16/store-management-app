@@ -61,7 +61,7 @@ const syncRoutes: FastifyPluginAsync = async (fastify) => {
         },
       },
       response: {
-        201: { type: 'object', properties: { operation: { type: 'object' } } },
+        201: { type: 'object', properties: { operation: { type: 'object', additionalProperties: true } } },
         401: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
       },
     },

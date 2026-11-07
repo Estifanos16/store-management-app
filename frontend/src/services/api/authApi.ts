@@ -182,8 +182,6 @@ export const authApi = {
       throw new Error('No authentication token found');
     }
 
-    const useMock = await shouldUseMock();
-
     // Handle mock token (development only)
     if (__DEV__ && token.startsWith('mock-token-')) {
       const mockUserId = await SecureStore.getItemAsync('mock_user_id');
@@ -193,12 +191,8 @@ export const authApi = {
       }
     }
 
-    if (useMock) {
-      // Fall back to mock even if token isn't mock
-      const mockUser = MOCK_USERS['owner@demo.com'];
-      return mockUser;
-    }
-
+    // A real (non-mock) token always resolves against the backend, even if
+    // the mock-auth flag is still enabled from earlier development.
     const response = await fetch(`${API_BASE_URL}/api/auth/me`, {
       method: 'GET',
       headers: {

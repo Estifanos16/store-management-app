@@ -59,7 +59,7 @@ const expensesRoutes: FastifyPluginAsync = async (fastify) => {
         },
       },
       response: {
-        201: { type: 'object', properties: { expense: { type: 'object' } } },
+        201: { type: 'object', properties: { expense: { type: 'object', additionalProperties: true } } },
         400: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
       },
     },
