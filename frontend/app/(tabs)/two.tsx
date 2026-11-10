@@ -22,7 +22,7 @@ export default function SalesScreen() {
   const router = useRouter();
   const colorScheme = useColorScheme();
   const colors = Colors[colorScheme];
-  const { currentShop } = useAuth();
+  const { currentShop, isOwner } = useAuth();
   
   const [cartItems, setCartItems] = useState<CartItem[]>([]);
   const [isLoading, setIsLoading] = useState(false);
@@ -109,13 +109,15 @@ export default function SalesScreen() {
       <View style={[styles.header, { backgroundColor: colors.card, borderBottomColor: colors.border }]}>
         <Text style={[styles.headerTitle, { color: colors.text }]}>Sales</Text>
         <View style={styles.headerButtons}>
-          <Button
-            title="History"
-            onPress={() => router.push('/sales')}
-            variant="outline"
-            icon={{ ios: 'clock', android: 'history', web: 'history' }}
-            style={styles.headerButton}
-          />
+          {isOwner && (
+            <Button
+              title="History"
+              onPress={() => router.push('/sales')}
+              variant="outline"
+              icon={{ ios: 'clock', android: 'history', web: 'history' }}
+              style={styles.headerButton}
+            />
+          )}
           <Button
             title="Scan"
             onPress={handleScan}

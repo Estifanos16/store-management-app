@@ -33,7 +33,7 @@ const expensesRoutes: FastifyPluginAsync = async (fastify) => {
       return;
     }
 
-    await fastify.requireShopAccess(shopId)(request, reply);
+    await fastify.requireShopRole(shopId, ['OWNER'])(request, reply);
     const expenses = await prisma.expense.findMany({
       where: { shopId },
       orderBy: { expenseDate: 'desc' },
@@ -65,7 +65,7 @@ const expensesRoutes: FastifyPluginAsync = async (fastify) => {
     },
   }, async (request, reply) => {
     const payload = expenseSchema.parse(request.body);
-    await fastify.requireShopAccess(payload.shopId)(request, reply);
+    await fastify.requireShopRole(payload.shopId, ['OWNER'])(request, reply);
 
     const expense = await prisma.expense.create({
       data: {

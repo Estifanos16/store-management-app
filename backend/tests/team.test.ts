@@ -1,0 +1,521 @@
+import { describe, expect, it, beforeAll, afterAll, vi } from 'vitest';
+import * as argon2 from 'argon2';
+
+const state = vi.hoisted(() => ({
+  sellerCreates: [] as any[],
+  membershipUpdates: [] as any[],
+  userUpdates: [] as any[],
+  refreshTokenCreates: 0,
+}));
+
+// Mutable fixtures so tests can simulate state changes (e.g. password change).
+const sellerMembership = {
+  id: 'mem-1',
+  userId: 'user-seller',
+  shopId: 'shop-1',
+  role: 'SELLER',
+  active: true,
+  createdAt: new Date('2026-01-01'),
+  user: null as any,
+};
+
+const ownerUser = {
+  id: 'user-owner',
+  name: 'Shop Owner',
+  email: 'owner@shop.com',
+  active: true,
+  mustChangePassword: false,
+  passwordHash: '',
+  memberships: [
+    {
+      shopId: 'shop-1',
+      role: 'OWNER',
+      active: true,
+      shop: { id: 'shop-1', name: 'Shop', currency: 'ETB' },
+    },
+  ],
+};
+
+const sellerUser = {
+  id: 'user-seller',
+  name: 'New Seller',
+  email: 'seller@shop.com',
+  active: true,
+  mustChangePassword: true,
+  passwordHash: '',
+  memberships: [
+    {
+      shopId: 'shop-1',
+      role: 'SELLER',
+      active: true,
+      shop: { id: 'shop-1', name: 'Shop', currency: 'ETB' },
+    },
+  ],
+};
+
+const inactiveSellerUser = {
+  ...sellerUser,
+  id: 'user-inactive',
+  email: 'inactive@shop.com',
+  active: false,
+};
+
+const allUsers: Record<string, any> = {
+  'user-owner': ownerUser,
+  'user-seller': sellerUser,
+  'user-inactive': inactiveSellerUser,
+};
+
+const applyMemberships = (user: any) => ({
+  ...user,
+  memberships: (user.memberships ?? []).filter((m: any) => m.active).map((m: any) => ({
+    ...m,
+    shop: m.shop,
+  })),
+});
+
+vi.mock('../src/lib/prisma.js', () => {
+  const tx = {
+    user: {
+      create: vi.fn(async ({ data }: any) => {
+        state.sellerCreates.push(data);
+        return { id: 'user-created', ...data };
+      }),
+      update: vi.fn(async ({ where, data }: any) => {
+        state.userUpdates.push({ where, data });
+        return {};
+      }),
+    },
+    userShopAccess: {
+      findFirst: vi.fn(async () => sellerMembership),
+      update: vi.fn(async ({ where, data }: any) => {
+        state.membershipUpdates.push({ where, data });
+        return sellerMembership;
+      }),
+    },
+  };
+
+  return {
+    default: {
+      user: {
+        findUnique: vi.fn(async ({ where }: any) => {
+          if (where?.email) {
+            const found = Object.values(allUsers).find((u) => u.email === where.email.toLowerCase?.() ?? u.email === where.email);
+            return found ? applyMemberships(found) : null;
+          }
+          const found = allUsers[where?.id];
+          return found ? applyMemberships(found) : null;
+        }),
+        findFirst: vi.fn(async ({ where }: any = {}) => {
+          if (where?.email) {
+            const found = Object.values(allUsers).find((u) => u.email === where.email);
+            return found ?? null;
+          }
+          return null;
+        }),
+        update: vi.fn(async ({ where, data }: any) => {
+          state.userUpdates.push({ where, data });
+          const user = allUsers[where.id];
+          if (user) Object.assign(user, data);
+          return user;
+        }),
+      },
+      userShopAccess: {
+        findMany: vi.fn(async () => [
+          {
+            ...sellerMembership,
+            user: {
+              id: sellerUser.id,
+              name: sellerUser.name,
+              email: sellerUser.email,
+              active: sellerUser.active,
+              mustChangePassword: sellerUser.mustChangePassword,
+              createdAt: sellerMembership.createdAt,
+            },
+          },
+        ]),
+        findUnique: vi.fn(async ({ where }: any) => {
+          if (where?.userId_shopId) {
+            return where.userId_shopId.userId === sellerMembership.userId
+              ? { ...sellerMembership, user: { id: sellerUser.id, active: sellerUser.active } }
+              : null;
+          }
+          if (where?.id === sellerMembership.id) {
+            return { ...sellerMembership, user: { id: sellerUser.id, name: sellerUser.name, email: sellerUser.email, active: sellerUser.active } };
+          }
+          return null;
+        }),
+        update: vi.fn(async ({ where, data }: any) => {
+          state.membershipUpdates.push({ where, data });
+          Object.assign(sellerMembership, data);
+          return sellerMembership;
+        }),
+      },
+      shop: {
+        findUnique: vi.fn(async () => ({ id: 'shop-1', name: 'Shop', currency: 'ETB' })),
+      },
+      refreshToken: {
+        create: vi.fn(async () => {
+          state.refreshTokenCreates += 1;
+          return {};
+        }),
+        findMany: vi.fn(async () => []),
+        update: vi.fn(async () => ({})),
+        updateMany: vi.fn(async () => ({})),
+      },
+      $transaction: vi.fn(async (cb: any) => cb(tx)),
+    },
+  };
+});
+
+import { buildServer } from '../src/app.js';
+
+let app: Awaited<ReturnType<typeof buildServer>>;
+let ownerToken: string;
+let sellerToken: string;
+let inactiveToken: string;
+
+const headers = (token?: string) => ({
+  ...(token ? { authorization: `Bearer ${token}` } : {}),
+  'content-type': 'application/json',
+});
+
+describe('Seller account management, first login, and shop isolation', () => {
+  beforeAll(async () => {
+    app = await buildServer();
+    ownerUser.passwordHash = await argon2.hash('OwnerPass123');
+    sellerUser.passwordHash = await argon2.hash('InitPass123');
+    inactiveSellerUser.passwordHash = await argon2.hash('InitPass123');
+    ownerToken = app.jwt.sign({ sub: 'user-owner' });
+    sellerToken = app.jwt.sign({ sub: 'user-seller' });
+    inactiveToken = app.jwt.sign({ sub: 'user-inactive' });
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  it('lets an owner create a seller in their own shop with a one-time password', async () => {
+    state.sellerCreates.length = 0;
+
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/shops/shop-1/sellers',
+      headers: headers(ownerToken),
+      payload: { name: 'New Seller', email: 'newperson@shop.com', password: 'InitPass123' },
+    });
+
+    expect(response.statusCode).toBe(201);
+    const body = response.json();
+    expect(body.member.role).toBe('SELLER');
+    expect(body.member.mustChangePassword).toBe(true);
+    expect(JSON.stringify(body)).not.toContain('passwordHash');
+
+    const created = state.sellerCreates[0];
+    expect(created.mustChangePassword).toBe(true);
+    expect(created.memberships.create[0].role).toBe('SELLER');
+    expect(created.memberships.create[0].shopId).toBe('shop-1');
+    expect(created.passwordHash).not.toBe('InitPass123');
+    expect(await argon2.verify(created.passwordHash, 'InitPass123')).toBe(true);
+  });
+
+  it('rejects seller attempts to create another seller', async () => {
+    state.sellerCreates.length = 0;
+
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/shops/shop-1/sellers',
+      headers: headers(sellerToken),
+      payload: { name: 'Another', email: 'another@shop.com', password: 'Password123' },
+    });
+
+    expect(response.statusCode).toBe(403);
+    expect(state.sellerCreates).toHaveLength(0);
+  });
+
+  it('rejects owner seller creation in a shop they do not belong to', async () => {
+    state.sellerCreates.length = 0;
+
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/shops/shop-other/sellers',
+      headers: headers(ownerToken),
+      payload: { name: 'Sneaky', email: 'sneaky@shop.com', password: 'Password123' },
+    });
+
+    expect(response.statusCode).toBe(403);
+    expect(state.sellerCreates).toHaveLength(0);
+  });
+
+  it('rejects duplicate seller emails', async () => {
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/shops/shop-1/sellers',
+      headers: headers(ownerToken),
+      payload: { name: 'Dup', email: 'seller@shop.com', password: 'Password123' },
+    });
+
+    expect(response.statusCode).toBe(409);
+  });
+
+  it('lets a seller log in with the initial password and flags mustChangePassword', async () => {
+    sellerUser.mustChangePassword = true;
+
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/auth/login',
+      headers: headers(),
+      payload: { email: 'seller@shop.com', password: 'InitPass123' },
+    });
+
+    expect(response.statusCode).toBe(200);
+    const body = response.json();
+    expect(body.user.mustChangePassword).toBe(true);
+    expect(body.user.memberships[0].role).toBe('SELLER');
+    expect(body.user.memberships[0].shopId).toBe('shop-1');
+    expect(JSON.stringify(body)).not.toContain('passwordHash');
+  });
+
+  it('blocks a first-login seller from protected endpoints until the password is changed', async () => {
+    sellerUser.mustChangePassword = true;
+
+    const allowed = await app.inject({
+      method: 'GET',
+      url: '/api/auth/me',
+      headers: headers(sellerToken),
+    });
+    expect(allowed.statusCode).toBe(200);
+
+    const blocked = await app.inject({
+      method: 'GET',
+      url: '/api/products?shopId=shop-1',
+      headers: headers(sellerToken),
+    });
+    expect(blocked.statusCode).toBe(403);
+    expect(blocked.json().message).toMatch(/change your temporary password/i);
+
+    const blockedTeam = await app.inject({
+      method: 'GET',
+      url: '/api/shops/shop-1/team',
+      headers: headers(sellerToken),
+    });
+    expect(blockedTeam.statusCode).toBe(403);
+  });
+
+  it('lets the seller change their own password and clears the flag', async () => {
+    sellerUser.mustChangePassword = true;
+    state.userUpdates.length = 0;
+
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/auth/change-password',
+      headers: headers(sellerToken),
+      payload: { currentPassword: 'InitPass123', newPassword: 'NewPass456' },
+    });
+
+    expect(response.statusCode).toBe(200);
+    const update = state.userUpdates.find((u) => u.where.id === 'user-seller');
+    expect(update).toBeTruthy();
+    expect(update.data.mustChangePassword).toBe(false);
+    expect(update.data.passwordHash).not.toBe('NewPass456');
+    expect(await argon2.verify(update.data.passwordHash, 'NewPass456')).toBe(true);
+    expect(sellerUser.mustChangePassword).toBe(false);
+  });
+
+  it('rejects a wrong current password', async () => {
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/auth/change-password',
+      headers: headers(sellerToken),
+      payload: { currentPassword: 'WrongPass99', newPassword: 'NewPass456' },
+    });
+
+    expect(response.statusCode).toBe(401);
+  });
+
+  it('unblocks protected endpoints after the password change', async () => {
+    sellerUser.mustChangePassword = false;
+
+    const response = await app.inject({
+      method: 'GET',
+      url: '/api/returns/eligible-items?shopId=shop-1',
+      headers: headers(sellerToken),
+    });
+
+    // 200 or a handler-level response — anything except the password gate 403
+    expect(response.statusCode).not.toBe(403);
+  });
+
+  it('does not let sellers change role, shop, or account status via profile update', async () => {
+    state.userUpdates.length = 0;
+
+    const response = await app.inject({
+      method: 'PATCH',
+      url: '/api/auth/profile',
+      headers: headers(sellerToken),
+      payload: {
+        name: 'Seller Renamed',
+        role: 'OWNER',
+        shopId: 'shop-other',
+        active: true,
+        memberships: [{ shopId: 'shop-other', role: 'OWNER' }],
+      },
+    });
+
+    expect(response.statusCode).toBe(200);
+    const update = state.userUpdates.find((u) => u.where.id === 'user-seller');
+    expect(update.data.name).toBe('Seller Renamed');
+    expect(update.data).not.toHaveProperty('role');
+    expect(update.data).not.toHaveProperty('shopId');
+    expect(update.data).not.toHaveProperty('active');
+    expect(update.data).not.toHaveProperty('memberships');
+    expect(update.data).not.toHaveProperty('passwordHash');
+  });
+
+  it('keeps seller profile updates scoped to the caller (no userId parameter exists)', async () => {
+    state.userUpdates.length = 0;
+
+    await app.inject({
+      method: 'PATCH',
+      url: '/api/auth/profile',
+      headers: headers(sellerToken),
+      payload: { name: 'Only Me', userId: 'user-owner' },
+    });
+
+    const update = state.userUpdates.find((u) => u.where.id === 'user-seller');
+    expect(update).toBeTruthy();
+    expect(state.userUpdates.every((u) => u.where.id === 'user-seller')).toBe(true);
+  });
+
+  it('denies sellers access to another shop by tampering with shopId', async () => {
+    sellerUser.mustChangePassword = false;
+
+    const response = await app.inject({
+      method: 'GET',
+      url: '/api/products?shopId=shop-other',
+      headers: headers(sellerToken),
+    });
+
+    expect(response.statusCode).toBe(403);
+  });
+
+  it('denies sellers owner-only APIs even with a valid token', async () => {
+    sellerUser.mustChangePassword = false;
+
+    const endpoints: Array<[string, string, any?]> = [
+      ['GET', '/api/reports/dashboard?shopId=shop-1'],
+      ['GET', '/api/reports/profit?shopId=shop-1'],
+      ['GET', '/api/items?shopId=shop-1'],
+      ['GET', '/api/expenses?shopId=shop-1'],
+      ['GET', '/api/sales?shopId=shop-1'],
+      ['GET', '/api/shops/shop-1/team'],
+      ['POST', '/api/products', { shopId: 'shop-1', name: 'Widget', defaultSellingPrice: 10 }],
+      ['POST', '/api/categories', { shopId: 'shop-1', name: 'Cat' }],
+      ['POST', '/api/shops/shop-1/sellers', { name: 'XX', email: 'x@x.com', password: 'Password123' }],
+    ];
+
+    for (const [method, url, payload] of endpoints) {
+      const response = await app.inject({
+        method: method as any,
+        url,
+        headers: headers(sellerToken),
+        payload,
+      });
+      expect(response.statusCode, `${method} ${url}`).toBe(403);
+    }
+  });
+
+  it('lets owners list team members without password hashes', async () => {
+    const response = await app.inject({
+      method: 'GET',
+      url: '/api/shops/shop-1/team',
+      headers: headers(ownerToken),
+    });
+
+    expect(response.statusCode).toBe(200);
+    const body = response.json();
+    expect(body.members.length).toBeGreaterThan(0);
+    expect(JSON.stringify(body)).not.toContain('passwordHash');
+    expect(body.members[0]).toHaveProperty('role');
+  });
+
+  it('lets owners activate and deactivate seller memberships', async () => {
+    state.membershipUpdates.length = 0;
+    state.userUpdates.length = 0;
+
+    const deactivate = await app.inject({
+      method: 'PATCH',
+      url: '/api/shops/shop-1/team/user-seller',
+      headers: headers(ownerToken),
+      payload: { active: false },
+    });
+    expect(deactivate.statusCode).toBe(200);
+    expect(state.membershipUpdates.some((u) => u.data.active === false)).toBe(true);
+    expect(state.userUpdates.some((u) => u.data.active === false)).toBe(true);
+
+    const reactivate = await app.inject({
+      method: 'PATCH',
+      url: '/api/shops/shop-1/team/user-seller',
+      headers: headers(ownerToken),
+      payload: { active: true },
+    });
+    expect(reactivate.statusCode).toBe(200);
+    expect(sellerMembership.active).toBe(true);
+    expect(sellerUser.active).toBe(true);
+  });
+
+  it('prevents owners from modifying non-seller members through the team endpoint', async () => {
+    const response = await app.inject({
+      method: 'PATCH',
+      url: '/api/shops/shop-1/team/user-owner',
+      headers: headers(ownerToken),
+      payload: { active: false },
+    });
+
+    expect(response.statusCode).toBe(404);
+  });
+
+  it('rejects inactive sellers at login and on protected endpoints', async () => {
+    inactiveSellerUser.active = false;
+
+    const login = await app.inject({
+      method: 'POST',
+      url: '/api/auth/login',
+      headers: headers(),
+      payload: { email: 'inactive@shop.com', password: 'InitPass123' },
+    });
+    expect(login.statusCode).toBe(401);
+
+    const api = await app.inject({
+      method: 'GET',
+      url: '/api/returns/eligible-items?shopId=shop-1',
+      headers: headers(inactiveToken),
+    });
+    expect(api.statusCode).toBe(401);
+  });
+
+  it('keeps existing owner login working', async () => {
+    ownerUser.mustChangePassword = false;
+
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/auth/login',
+      headers: headers(),
+      payload: { email: 'owner@shop.com', password: 'OwnerPass123' },
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json().user.memberships[0].role).toBe('OWNER');
+    expect(response.json().user.mustChangePassword).toBe(false);
+  });
+
+  it('requires authentication for team endpoints', async () => {
+    const response = await app.inject({
+      method: 'GET',
+      url: '/api/shops/shop-1/team',
+      headers: headers(),
+    });
+
+    expect(response.statusCode).toBe(401);
+  });
+});

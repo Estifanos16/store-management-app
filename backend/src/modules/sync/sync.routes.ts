@@ -34,7 +34,7 @@ const syncRoutes: FastifyPluginAsync = async (fastify) => {
       return;
     }
 
-    await fastify.requireShopAccess(shopId)(request, reply);
+    await fastify.requireShopRole(shopId, ['OWNER'])(request, reply);
     const operations = await prisma.syncOperation.findMany({
       where: { shopId },
       orderBy: { createdAt: 'desc' },
@@ -67,7 +67,7 @@ const syncRoutes: FastifyPluginAsync = async (fastify) => {
     },
   }, async (request, reply) => {
     const payload = syncOperationSchema.parse(request.body);
-    await fastify.requireShopAccess(payload.shopId)(request, reply);
+    await fastify.requireShopRole(payload.shopId, ['OWNER'])(request, reply);
     const requestUser = (request as any).user as any;
     if (!requestUser) {
       reply.code(401).send({ error: 'Unauthorized', message: 'Authentication required.' });
@@ -112,7 +112,7 @@ const syncRoutes: FastifyPluginAsync = async (fastify) => {
       return;
     }
 
-    await fastify.requireShopAccess(shopId)(request, reply);
+    await fastify.requireShopRole(shopId, ['OWNER'])(request, reply);
     const [pending, completed, failed] = await Promise.all([
       prisma.syncOperation.count({ where: { shopId, status: 'PENDING' } }),
       prisma.syncOperation.count({ where: { shopId, status: 'COMPLETED' } }),

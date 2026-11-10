@@ -20,6 +20,7 @@ export interface User {
     role: UserRole;
     shopId: string;
     active: boolean;
+    mustChangePassword?: boolean;
     memberships?: ShopMembership[];
 }
 export interface Product {

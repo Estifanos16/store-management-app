@@ -7,7 +7,7 @@ import 'react-native-reanimated';
 import { useColorScheme } from '@/components/useColorScheme';
 import { authApi } from '../src/services/api/authApi';
 import { User } from '../src/types/auth';
-import { AuthProvider } from '../src/contexts/AuthContext';
+import { AuthProvider, useAuth } from '../src/contexts/AuthContext';
 import { ThemeProvider as CustomThemeProvider } from '../src/contexts/ThemeContext';
 
 export {
@@ -90,14 +90,21 @@ export default function RootLayout() {
 function RootLayoutNav({ isAuthenticated, user }: { isAuthenticated: boolean; user: User | null }) {
   const colorScheme = useColorScheme();
   const router = useRouter();
+  const { user: authUser } = useAuth();
+  const effectiveUser = authUser ?? user;
+  const mustChangePassword = Boolean(effectiveUser?.mustChangePassword);
 
   useEffect(() => {
     if (isAuthenticated) {
-      router.replace('/(tabs)');
+      if (mustChangePassword) {
+        router.replace('/change-password');
+      } else {
+        router.replace('/(tabs)');
+      }
     } else {
       router.replace('/login');
     }
-  }, [isAuthenticated, router]);
+  }, [isAuthenticated, mustChangePassword, router]);
 
   return (
     <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>

@@ -118,7 +118,7 @@ const returnsRoutes: FastifyPluginAsync = async (fastify) => {
     await fastify.requireShopAccess(shopId)(request, reply);
     const returns = await prisma.returnRecord.findMany({
       where: { shopId },
-      include: { item: true, createdBy: true },
+      include: { item: true, createdBy: { select: { id: true, name: true, email: true } } },
       orderBy: { createdAt: 'desc' },
     });
 

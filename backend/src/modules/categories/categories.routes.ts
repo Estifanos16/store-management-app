@@ -62,7 +62,7 @@ const categoriesRoutes: FastifyPluginAsync = async (fastify) => {
     },
   }, async (request, reply) => {
     const payload = categoryBody.parse(request.body);
-    await fastify.requireShopAccess(payload.shopId)(request, reply);
+    await fastify.requireShopRole(payload.shopId, ['OWNER'])(request, reply);
 
     const existing = await prisma.category.findFirst({
       where: { shopId: payload.shopId, name: payload.name },

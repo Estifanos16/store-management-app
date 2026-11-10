@@ -24,7 +24,7 @@ const reportsRoutes: FastifyPluginAsync = async (fastify) => {
       return;
     }
 
-    await fastify.requireShopAccess(shopId)(request, reply);
+    await fastify.requireShopRole(shopId, ['OWNER'])(request, reply);
 
     const [totalItems, inStock, sold, returned, damaged, totalSales, totalExpenses] = await Promise.all([
       prisma.item.count({ where: { shopId } }),
@@ -78,7 +78,7 @@ const reportsRoutes: FastifyPluginAsync = async (fastify) => {
       return;
     }
 
-    await fastify.requireShopAccess(shopId)(request, reply);
+    await fastify.requireShopRole(shopId, ['OWNER'])(request, reply);
 
     // NOTE: returned items are NOT netted out of revenue or COGS. ReturnRecord
     // rows do not currently link back to their Sale/SaleItem (saleId is never

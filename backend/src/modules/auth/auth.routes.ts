@@ -29,6 +29,7 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
     name: user.name,
     email: user.email,
     active: user.active,
+    mustChangePassword: Boolean(user.mustChangePassword),
     memberships: user.memberships?.map((membership: any) => ({
       shopId: membership.shopId,
       role: membership.role,
@@ -159,6 +160,7 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
       response: {
         200: { type: 'object', properties: { accessToken: { type: 'string' }, refreshToken: { type: 'string' }, user: { type: 'object', additionalProperties: true } } },
         401: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
+        403: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
       },
     },
   }, async (request, reply) => {
@@ -173,8 +175,13 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
       },
     });
 
-    if (!user || !(await argon2.verify(user.passwordHash, body.password))) {
+    if (!user || !user.active || !(await argon2.verify(user.passwordHash, body.password))) {
       reply.code(401).send({ error: 'Unauthorized', message: 'Invalid credentials.' });
+      return;
+    }
+
+    if (user.memberships.length === 0) {
+      reply.code(403).send({ error: 'Forbidden', message: 'Your account has no active shop membership.' });
       return;
     }
 
@@ -294,6 +301,122 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
     }
 
     reply.send(serializeUser(user));
+  });
+
+  const changePasswordSchema = z.object({
+    currentPassword: z.string().min(8),
+    newPassword: z.string().min(8),
+  });
+
+  fastify.post('/change-password', {
+    schema: {
+      tags: ['Auth'],
+      summary: 'Change own password',
+      description: 'Verifies the current password and sets a new one. Also completes the mandatory first-login password change.',
+      body: {
+        type: 'object',
+        required: ['currentPassword', 'newPassword'],
+        properties: {
+          currentPassword: { type: 'string', minLength: 8 },
+          newPassword: { type: 'string', minLength: 8 },
+        },
+      },
+      response: {
+        200: { type: 'object', properties: { success: { type: 'boolean' }, message: { type: 'string' } } },
+        400: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
+        401: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
+      },
+    },
+  }, async (request, reply) => {
+    await fastify.requireAuth(request, reply);
+    const requestUser = (request as any).user as any;
+    if (!requestUser) {
+      reply.code(401).send({ error: 'Unauthorized', message: 'Authentication required.' });
+      return;
+    }
+
+    const payload = changePasswordSchema.parse(request.body);
+    if (payload.newPassword === payload.currentPassword) {
+      reply.code(400).send({ error: 'Bad Request', message: 'New password must be different from the current password.' });
+      return;
+    }
+
+    const user = await prisma.user.findUnique({ where: { id: requestUser.id } });
+    if (!user) {
+      reply.code(401).send({ error: 'Unauthorized', message: 'User not found.' });
+      return;
+    }
+
+    if (!(await argon2.verify(user.passwordHash, payload.currentPassword))) {
+      reply.code(401).send({ error: 'Unauthorized', message: 'Current password is incorrect.' });
+      return;
+    }
+
+    await prisma.user.update({
+      where: { id: user.id },
+      data: {
+        passwordHash: await argon2.hash(payload.newPassword),
+        mustChangePassword: false,
+      },
+    });
+
+    reply.send({ success: true, message: 'Password updated successfully.' });
+  });
+
+  const profileSchema = z.object({
+    name: z.string().min(2).optional(),
+    email: z.string().email().optional(),
+  });
+
+  fastify.patch('/profile', {
+    schema: {
+      tags: ['Auth'],
+      summary: 'Update own profile',
+      description: 'Updates the authenticated user\'s name and/or email. Role, shop membership, and account status cannot be changed here.',
+      body: {
+        type: 'object',
+        properties: {
+          name: { type: 'string', minLength: 2 },
+          email: { type: 'string', format: 'email' },
+        },
+      },
+      response: {
+        200: { type: 'object', properties: { user: { type: 'object', additionalProperties: true } } },
+        400: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
+        401: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
+        409: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
+      },
+    },
+  }, async (request, reply) => {
+    await fastify.requireAuth(request, reply);
+    const requestUser = (request as any).user as any;
+    if (!requestUser) {
+      reply.code(401).send({ error: 'Unauthorized', message: 'Authentication required.' });
+      return;
+    }
+
+    const payload = profileSchema.parse(request.body);
+    const data: { name?: string; email?: string } = {};
+    if (payload.name !== undefined) data.name = payload.name;
+    if (payload.email !== undefined) data.email = payload.email.toLowerCase();
+
+    if (data.email) {
+      const conflict = await prisma.user.findFirst({
+        where: { email: data.email, NOT: { id: requestUser.id } },
+      });
+      if (conflict) {
+        reply.code(409).send({ error: 'Conflict', message: 'An account with that email already exists.' });
+        return;
+      }
+    }
+
+    const user = await prisma.user.update({
+      where: { id: requestUser.id },
+      data,
+      include: { memberships: { where: { active: true }, include: { shop: true } } },
+    });
+
+    reply.send({ user: serializeUser(user) });
   });
 };
 

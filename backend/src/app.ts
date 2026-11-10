@@ -11,6 +11,7 @@ import returnsRoutes from './modules/returns/returns.routes.js';
 import expensesRoutes from './modules/expenses/expenses.routes.js';
 import reportsRoutes from './modules/reports/reports.routes.js';
 import syncRoutes from './modules/sync/sync.routes.js';
+import teamRoutes from './modules/team/team.routes.js';
 import { env } from './config/env.js';
 import prisma from './lib/prisma.js';
 import { registerSwagger } from './config/swagger.js';
@@ -27,6 +28,7 @@ type AuthUser = {
   }>;
   currentShopId?: string;
   currentShopRole?: 'OWNER' | 'SELLER';
+  mustChangePassword?: boolean;
 };
 
 declare module 'fastify' {
@@ -75,10 +77,13 @@ export async function buildServer() {
         throw new Error('inactive-user');
       }
 
+      const mustChangePassword = Boolean((user as any).mustChangePassword);
+
       (request as any).user = {
         id: user.id,
         name: user.name,
         email: user.email,
+        mustChangePassword,
         memberships: user.memberships.map((membership: any) => ({
           shopId: membership.shopId,
           role: membership.role,
@@ -86,7 +91,23 @@ export async function buildServer() {
           shop: membership.shop,
         })),
       };
-    } catch {
+
+      // Accounts created by an owner with a one-time password must change it
+      // before they can use any protected endpoint. Only the endpoints needed
+      // to complete the change (plus profile read/logout) stay reachable.
+      if (mustChangePassword) {
+        const path = request.url.split('?')[0];
+        const allowed =
+          path === '/api/auth/me' ||
+          path === '/api/auth/logout' ||
+          path === '/api/auth/change-password' ||
+          path === '/api/auth/profile';
+        if (!allowed) {
+          throw httpError(403, 'You must change your temporary password before continuing.');
+        }
+      }
+    } catch (error) {
+      if ((error as { statusCode?: number })?.statusCode) throw error;
       throw httpError(401, 'Invalid or expired token.');
     }
   });
@@ -182,6 +203,7 @@ export async function buildServer() {
   await app.register(expensesRoutes, { prefix: '/api' });
   await app.register(reportsRoutes, { prefix: '/api' });
   await app.register(syncRoutes, { prefix: '/api' });
+  await app.register(teamRoutes, { prefix: '/api' });
 
   return app;
 }

@@ -39,12 +39,12 @@ const salesRoutes: FastifyPluginAsync = async (fastify) => {
       return;
     }
 
-    await fastify.requireShopAccess(shopId)(request, reply);
+    await fastify.requireShopRole(shopId, ['OWNER'])(request, reply);
     const sales = await prisma.sale.findMany({
       where: { shopId },
       include: {
         saleItems: { include: { item: true, product: true } },
-        seller: true,
+        seller: { select: { id: true, name: true, email: true } },
       },
       orderBy: { createdAt: 'desc' },
     });
@@ -120,11 +120,12 @@ const salesRoutes: FastifyPluginAsync = async (fastify) => {
         const lineTotal = Number(unitPrice) - Number(itemDiscount);
         totalAmount += lineTotal;
 
-        itemRecords.push({ itemId: item.id, productId: item.productId, unitPrice, itemDiscount, lineTotal });
+        itemRecords.push({ itemId: item.id, productId: item.productId, unitPrice, itemDiscount, lineTotal, costPrice: Number(item.costPrice) });
       }
 
       const totalDiscount = Number(payload.discount) || 0;
       const grandTotal = Math.max(totalAmount - totalDiscount, 0);
+      const costOfGoodsSold = itemRecords.reduce((sum, record) => sum + record.costPrice, 0);
 
       const sale = await tx.sale.create({
         data: {
@@ -135,6 +136,7 @@ const salesRoutes: FastifyPluginAsync = async (fastify) => {
           paymentMethod: payload.paymentMethod,
           discount: totalDiscount,
           totalAmount: grandTotal,
+          profit: grandTotal - costOfGoodsSold,
         },
       });
 
@@ -180,13 +182,36 @@ const salesRoutes: FastifyPluginAsync = async (fastify) => {
       return tx.sale.findUnique({
         where: { id: sale.id },
         include: {
-          seller: true,
+          seller: { select: { id: true, name: true, email: true } },
           saleItems: {
             include: { item: { include: { product: true } } },
           },
         },
       });
     });
+
+    // Sellers receive a minimal receipt — never profit, cost price, or staff
+    // records. Owners receive the full sale.
+    if (requestUser.currentShopRole === 'SELLER') {
+      reply.code(201).send({
+        sale: {
+          id: result?.id,
+          saleNumber: result?.saleNumber,
+          status: result?.status,
+          paymentMethod: result?.paymentMethod,
+          discount: result?.discount,
+          totalAmount: result?.totalAmount,
+          createdAt: result?.createdAt,
+          items: (result?.saleItems ?? []).map((line: any) => ({
+            productName: line.product?.name ?? null,
+            quantity: line.quantity,
+            unitPrice: Number(line.sellingPrice),
+            totalAmount: Number(line.totalAmount),
+          })),
+        },
+      });
+      return;
+    }
 
     reply.code(201).send({ sale: result });
   });
@@ -220,11 +245,11 @@ const salesRoutes: FastifyPluginAsync = async (fastify) => {
       return;
     }
 
-    await fastify.requireShopAccess(shopId)(request, reply);
+    await fastify.requireShopRole(shopId, ['OWNER'])(request, reply);
     const sale = await prisma.sale.findFirst({
       where: { id: saleId, shopId },
       include: {
-        seller: true,
+        seller: { select: { id: true, name: true, email: true } },
         saleItems: {
           include: { item: true, product: true },
         },

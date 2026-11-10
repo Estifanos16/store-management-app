@@ -196,7 +196,7 @@ const itemsRoutes: FastifyPluginAsync = async (fastify) => {
       where: { id: itemId, shopId },
       include: {
         product: true,
-        createdBy: true,
+        createdBy: { select: { id: true, name: true, email: true } },
       },
     });
 
@@ -316,7 +316,7 @@ const itemsRoutes: FastifyPluginAsync = async (fastify) => {
       },
       include: {
         product: true,
-        createdBy: true,
+        createdBy: { select: { id: true, name: true, email: true } },
       },
     });
 

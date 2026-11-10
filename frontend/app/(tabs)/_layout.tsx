@@ -130,8 +130,9 @@ export default function TabLayout() {
           }}
         />
       )}
-      <Tabs.Screen
-        name="print-test"
+      {isOwner && (
+        <Tabs.Screen
+          name="print-test"
         options={{
           title: 'Print',
           headerRight: () => <HeaderGearButton />,
@@ -147,7 +148,8 @@ export default function TabLayout() {
             />
           ),
         }}
-      />
+        />
+      )}
     </Tabs>
   );
 }

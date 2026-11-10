@@ -108,7 +108,7 @@ const productsRoutes: FastifyPluginAsync = async (fastify) => {
     },
   }, async (request, reply) => {
     const payload = productBody.parse(request.body);
-    await fastify.requireShopAccess(payload.shopId)(request, reply);
+    await fastify.requireShopRole(payload.shopId, ['OWNER'])(request, reply);
     const product = await prisma.product.create({
       data: {
         shopId: payload.shopId,
@@ -207,7 +207,7 @@ const productsRoutes: FastifyPluginAsync = async (fastify) => {
       return;
     }
 
-    await fastify.requireShopAccess(shopId)(request, reply);
+    await fastify.requireShopRole(shopId, ['OWNER'])(request, reply);
     const existing = await prisma.product.findFirst({ where: { id: productId, shopId } });
     if (!existing) {
       reply.code(404).send({ error: 'Not Found', message: 'Product not found.' });

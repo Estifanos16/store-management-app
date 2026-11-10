@@ -131,7 +131,21 @@ export default function ModalScreen() {
             />
           </TouchableOpacity>
 
-          <TouchableOpacity style={[styles.settingRow, { borderBottomColor: colors.border }]}>
+          <TouchableOpacity style={[styles.settingRow, { borderBottomColor: colors.border }]} onPress={() => router.push('/profile')}>
+            <SymbolView
+              name={{ ios: 'person.crop.circle', android: 'account_circle', web: 'account_circle' }}
+              tintColor={colors.primary}
+              size={20}
+            />
+            <Text style={[styles.settingText, { color: colors.text }]}>Edit Profile</Text>
+            <SymbolView
+              name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }}
+              tintColor={colors.textSecondary}
+              size={18}
+            />
+          </TouchableOpacity>
+
+          <TouchableOpacity style={[styles.settingRow, { borderBottomColor: colors.border }]} onPress={() => router.push('/change-password')}>
             <SymbolView
               name={{ ios: 'lock', android: 'lock', web: 'lock' }}
               tintColor={colors.primary}
@@ -144,6 +158,22 @@ export default function ModalScreen() {
               size={18}
             />
           </TouchableOpacity>
+
+          {isOwner && (
+            <TouchableOpacity style={[styles.settingRow, { borderBottomColor: colors.border }]} onPress={() => router.push('/team/index')}>
+              <SymbolView
+                name={{ ios: 'person.2', android: 'group', web: 'group' }}
+                tintColor={colors.primary}
+                size={20}
+              />
+              <Text style={[styles.settingText, { color: colors.text }]}>Team & Sellers</Text>
+              <SymbolView
+                name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }}
+                tintColor={colors.textSecondary}
+                size={18}
+              />
+            </TouchableOpacity>
+          )}
 
           <TouchableOpacity style={[styles.settingRow, { borderBottomColor: colors.border }]} onPress={toggleTheme}>
             <SymbolView

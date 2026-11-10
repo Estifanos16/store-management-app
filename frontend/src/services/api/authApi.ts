@@ -1,6 +1,6 @@
 import * as SecureStore from 'expo-secure-store';
 import { User } from '../../types/auth';
-import { API_BASE_URL, TOKEN_KEY } from './client';
+import { API_BASE_URL, TOKEN_KEY, getAuthHeaders } from './client';
 const USE_MOCK_KEY = 'use_mock_auth';
 
 // Mock user data for development
@@ -89,6 +89,7 @@ interface BackendUser {
   name: string;
   email: string;
   active: boolean;
+  mustChangePassword?: boolean;
   memberships: Array<{
     shopId: string;
     role: 'OWNER' | 'SELLER';
@@ -116,6 +117,7 @@ const convertBackendUser = (backendUser: BackendUser): User => {
     role: membership?.role === 'OWNER' ? 'owner' : 'seller',
     shopId: membership?.shopId || '',
     active: backendUser.active,
+    mustChangePassword: Boolean(backendUser.mustChangePassword),
     memberships: backendUser.memberships || [],
   };
 };
@@ -208,6 +210,35 @@ export const authApi = {
 
     const backendUser = await response.json();
     return convertBackendUser(backendUser);
+  },
+
+  async changePassword(currentPassword: string, newPassword: string): Promise<void> {
+    const response = await fetch(`${API_BASE_URL}/api/auth/change-password`, {
+      method: 'POST',
+      headers: await getAuthHeaders(),
+      body: JSON.stringify({ currentPassword, newPassword }),
+    });
+
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}));
+      throw new Error(error.message || 'Failed to change password');
+    }
+  },
+
+  async updateProfile(data: { name?: string; email?: string }): Promise<User> {
+    const response = await fetch(`${API_BASE_URL}/api/auth/profile`, {
+      method: 'PATCH',
+      headers: await getAuthHeaders(),
+      body: JSON.stringify(data),
+    });
+
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}));
+      throw new Error(error.message || 'Failed to update profile');
+    }
+
+    const body = await response.json();
+    return convertBackendUser(body.user);
   },
 
   async getToken(): Promise<string | null> {

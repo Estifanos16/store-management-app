@@ -12,7 +12,7 @@ export default function DashboardScreen() {
   const colorScheme = useColorScheme();
   const colors = Colors[colorScheme];
   const router = useRouter();
-  const { isOwner, currentShop } = useAuth();
+  const { isOwner, isSeller, currentShop } = useAuth();
 
   const [dashboardData, setDashboardData] = useState<any>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -20,7 +20,15 @@ export default function DashboardScreen() {
 
   const loadDashboard = async () => {
     if (!currentShop) return;
-    
+
+    // Reports are owner-only; sellers get a minimal dashboard without
+    // financial data instead of a failing API call.
+    if (isSeller) {
+      setDashboardData({});
+      setIsLoading(false);
+      return;
+    }
+
     try {
       setError(null);
       const data = await reportsApi.getDashboard(currentShop.id);
@@ -83,17 +91,17 @@ export default function DashboardScreen() {
           </Card>
         )}
 
-        {/* Summary Cards */}
-        <View style={styles.cardsContainer}>
-          <StatTile
-            title="Today's Sales"
-            value={formatCurrency(todaySales)}
-            icon={{ ios: 'dollarsign.circle', android: 'attach_money', web: 'attach_money' }}
-            trend="+12.5%"
-            trendLabel="vs yesterday"
-            color="primary"
-          />
-          {isOwner && (
+        {/* Summary Cards — sellers never see revenue/profit figures */}
+        {isOwner && (
+          <View style={styles.cardsContainer}>
+            <StatTile
+              title="Today's Sales"
+              value={formatCurrency(todaySales)}
+              icon={{ ios: 'dollarsign.circle', android: 'attach_money', web: 'attach_money' }}
+              trend="+12.5%"
+              trendLabel="vs yesterday"
+              color="primary"
+            />
             <StatTile
               title="Today's Profit"
               value={formatCurrency(todayProfit)}
@@ -102,23 +110,25 @@ export default function DashboardScreen() {
               trendLabel="vs yesterday"
               color="success"
             />
-          )}
-        </View>
+          </View>
+        )}
 
-        <View style={styles.cardsContainer}>
-          <StatTile
-            title="Low Stock Alerts"
-            value={lowStockCount}
-            icon={{ ios: 'exclamationmark.triangle', android: 'warning', web: 'warning' }}
-            color="warning"
-          />
-          <StatTile
-            title="Items in Stock"
-            value={totalItems}
-            icon={{ ios: 'cube', android: 'inventory', web: 'inventory' }}
-            color="primary"
-          />
-        </View>
+        {isOwner && (
+          <View style={styles.cardsContainer}>
+            <StatTile
+              title="Low Stock Alerts"
+              value={lowStockCount}
+              icon={{ ios: 'exclamationmark.triangle', android: 'warning', web: 'warning' }}
+              color="warning"
+            />
+            <StatTile
+              title="Items in Stock"
+              value={totalItems}
+              icon={{ ios: 'cube', android: 'inventory', web: 'inventory' }}
+              color="primary"
+            />
+          </View>
+        )}
 
         {/* Quick Actions */}
         <View style={styles.actionsSection}>
