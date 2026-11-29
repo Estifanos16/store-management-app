@@ -100,7 +100,8 @@ vi.mock('../src/lib/prisma.js', () => {
       user: {
         findUnique: vi.fn(async ({ where }: any) => {
           if (where?.email) {
-            const found = Object.values(allUsers).find((u) => u.email === where.email.toLowerCase?.() ?? u.email === where.email);
+            const emailNeedle = String(where.email).toLowerCase();
+            const found = Object.values(allUsers).find((u) => u.email === emailNeedle);
             return found ? applyMemberships(found) : null;
           }
           const found = allUsers[where?.id];
