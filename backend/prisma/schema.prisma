@@ -12,6 +12,15 @@ enum UserRole {
   SELLER
 }
 
+enum PlatformRole {
+  SUPERADMIN
+}
+
+enum ShopStatus {
+  ACTIVE
+  SUSPENDED
+}
+
 enum ItemStatus {
   IN_STOCK
   SOLD
@@ -45,7 +54,8 @@ model Shop {
   name        String
   address     String?
   phone       String?
-  currency    String   @default("ETB")
+  currency    String     @default("ETB")
+  status      ShopStatus @default(ACTIVE)
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
@@ -67,6 +77,7 @@ model User {
   passwordHash        String
   active              Boolean         @default(true)
   mustChangePassword  Boolean         @default(false)
+  platformRole        PlatformRole?
   createdAt    DateTime        @default(now())
   updatedAt    DateTime        @updatedAt
 
@@ -224,6 +235,9 @@ model ReturnRecord {
   item      Item @relation(fields: [itemId], references: [id], onDelete: Restrict)
   createdBy User @relation("ReturnCreatedBy", fields: [createdByUserId], references: [id], onDelete: Restrict)
 
+  // One return per (item, sale) pair. NULL saleIds (legacy rows) are exempt
+  // in Postgres, and a later sale-and-return cycle uses a different saleId.
+  @@unique([itemId, saleId])
   @@index([shopId, createdAt])
 }
 
@@ -277,4 +291,17 @@ model SyncOperation {
   createdBy User? @relation("SyncCreatedBy", fields: [createdByUserId], references: [id], onDelete: SetNull)
 
   @@index([shopId, status, createdAt])
+}
+
+model AuditLog {
+  id          String   @id @default(cuid())
+  actorUserId String?
+  actorEmail  String?
+  action      String
+  resource    String?
+  metadata    Json?
+  createdAt   DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([actorUserId])
 }

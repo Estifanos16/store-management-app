@@ -11,7 +11,8 @@
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev --name init",
     "seed": "tsx prisma/seed.ts",
-    "reset:password": "tsx scripts/reset-password.ts"
+    "reset:password": "tsx scripts/reset-password.ts",
+    "admin:create": "tsx scripts/create-superadmin.ts"
   },
   "dependencies": {
     "@fastify/jwt": "^9.1.0",

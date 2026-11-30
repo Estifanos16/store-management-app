@@ -30,6 +30,7 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
     email: user.email,
     active: user.active,
     mustChangePassword: Boolean(user.mustChangePassword),
+    platformRole: user.platformRole ?? undefined,
     memberships: user.memberships?.map((membership: any) => ({
       shopId: membership.shopId,
       role: membership.role,
@@ -180,7 +181,9 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
       return;
     }
 
-    if (user.memberships.length === 0) {
+    // SUPERADMIN is a platform-level role with no shop memberships; everyone
+    // else must belong to at least one active shop.
+    if (user.memberships.length === 0 && user.platformRole !== 'SUPERADMIN') {
       reply.code(403).send({ error: 'Forbidden', message: 'Your account has no active shop membership.' });
       return;
     }
@@ -213,6 +216,17 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
 
     if (!validToken) {
       reply.code(401).send({ error: 'Unauthorized', message: 'Refresh token is invalid or expired.' });
+      return;
+    }
+
+    // Deactivated accounts must not be able to keep an endless refresh chain
+    // alive. Revoke every outstanding token for the user, then reject.
+    if (!(validToken as any).user?.active) {
+      await prisma.refreshToken.updateMany({
+        where: { userId: validToken.userId, revokedAt: null },
+        data: { revokedAt: new Date() },
+      });
+      reply.code(401).send({ error: 'Unauthorized', message: 'Account is inactive.' });
       return;
     }
 

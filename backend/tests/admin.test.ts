@@ -1,0 +1,686 @@
+import { describe, expect, it, beforeAll, afterAll, vi } from 'vitest';
+import * as argon2 from 'argon2';
+
+const state = vi.hoisted(() => ({
+  auditCreates: [] as any[],
+  registerCreates: [] as any[],
+  userUpdateData: [] as any[],
+  refreshRecords: [] as any[],
+  refreshRevocations: 0,
+  txRefreshRevocations: 0,
+  auditShouldFail: false,
+  returnRecords: [] as any[],
+  reportSales: [] as any[],
+  membershipGroupByArgs: null as any,
+  saleAggregateArgs: null as any,
+}));
+
+const superadminUser = {
+  id: 'user-admin',
+  name: 'Platform Admin',
+  email: 'root@platform.com',
+  active: true,
+  mustChangePassword: false,
+  platformRole: 'SUPERADMIN',
+  passwordHash: '',
+  memberships: [],
+};
+
+const shopA = { id: 'shop-a', name: 'Shop A', currency: 'ETB', status: 'ACTIVE', createdAt: new Date(), updatedAt: new Date() };
+const shopB = { id: 'shop-b', name: 'Shop B', currency: 'ETB', status: 'SUSPENDED', createdAt: new Date(), updatedAt: new Date() };
+
+const ownerUser = {
+  id: 'user-owner',
+  name: 'Shop Owner',
+  email: 'owner@shop.com',
+  active: true,
+  mustChangePassword: false,
+  platformRole: null,
+  passwordHash: '',
+  memberships: [
+    { shopId: 'shop-a', role: 'OWNER', active: true, shop: { ...shopA } },
+  ],
+};
+
+const sellerUser = {
+  id: 'user-seller',
+  name: 'Shop Seller',
+  email: 'seller@shop.com',
+  active: true,
+  mustChangePassword: false,
+  platformRole: null,
+  passwordHash: '',
+  memberships: [
+    { shopId: 'shop-a', role: 'SELLER', active: true, shop: { ...shopA } },
+  ],
+};
+
+const allUsers: Record<string, any> = {
+  'user-admin': superadminUser,
+  'user-owner': ownerUser,
+  'user-seller': sellerUser,
+};
+
+const withMemberships = (user: any) => ({
+  ...user,
+  memberships: (user.memberships ?? []).filter((m: any) => m.active !== false),
+});
+
+const tx = {
+  shop: {
+    create: vi.fn(async ({ data }: any) => ({ id: 'shop-new', ...data })),
+    update: vi.fn(async ({ where, data }: any) => ({
+      ...(where.id === 'shop-a' ? shopA : shopB),
+      ...data,
+    })),
+  },
+  user: {
+    create: vi.fn(async ({ data }: any) => {
+      state.registerCreates.push(data);
+      return {
+        id: 'user-new',
+        name: data.name,
+        email: data.email,
+        active: true,
+        mustChangePassword: false,
+        platformRole: data.platformRole ?? null,
+        memberships: [
+          { shopId: 'shop-new', role: 'OWNER', active: true, shop: { id: 'shop-new', name: 'Shop' } },
+        ],
+      };
+    }),
+    update: vi.fn(async ({ where, data }: any) => {
+      state.userUpdateData.push(data);
+      const user = allUsers[where.id];
+      if (user) Object.assign(user, data);
+      return user ? withMemberships(user) : null;
+    }),
+  },
+  userShopAccess: {
+    create: vi.fn(async () => ({})),
+  },
+  refreshToken: {
+    create: vi.fn(async () => ({})),
+    updateMany: vi.fn(async () => {
+      state.txRefreshRevocations += 1;
+      return { count: 1 };
+    }),
+  },
+  auditLog: {
+    create: vi.fn(async ({ data }: any) => {
+      if (state.auditShouldFail) {
+        throw new Error('audit write failed');
+      }
+      state.auditCreates.push(data);
+      return { id: 'audit-1', ...data };
+    }),
+  },
+};
+
+vi.mock('../src/lib/prisma.js', () => ({
+  default: {
+    user: {
+      findUnique: vi.fn(async ({ where }: any) => {
+        if (where?.email) {
+          const found = Object.values(allUsers).find((u) => u.email === String(where.email).toLowerCase());
+          return found ? withMemberships(found) : null;
+        }
+        const found = allUsers[where?.id];
+        return found ? withMemberships(found) : null;
+      }),
+      findFirst: vi.fn(async () => null),
+      findMany: vi.fn(async () => [
+        withMemberships(superadminUser),
+        withMemberships(ownerUser),
+        withMemberships(sellerUser),
+      ]),
+      count: vi.fn(async () => 3),
+      create: vi.fn(async ({ data }: any) => {
+        state.registerCreates.push(data);
+        return { id: 'user-new', ...data };
+      }),
+      update: vi.fn(async ({ where, data }: any) => {
+        state.userUpdateData.push(data);
+        const user = allUsers[where.id];
+        if (user) Object.assign(user, data);
+        return user ? withMemberships(user) : null;
+      }),
+    },
+    userShopAccess: {
+      findMany: vi.fn(async () => [
+        { shopId: 'shop-a', role: 'OWNER', active: true, shop: shopA },
+      ]),
+      groupBy: vi.fn(async (args: any) => {
+        state.membershipGroupByArgs = args;
+        return [
+          { role: 'OWNER', _count: { _all: 1 } },
+          { role: 'SELLER', _count: { _all: 1 } },
+        ];
+      }),
+    },
+    shop: {
+      findMany: vi.fn(async () => [
+        { ...shopA, _count: { memberships: 2 } },
+        { ...shopB, _count: { memberships: 1 } },
+      ]),
+      findUnique: vi.fn(async ({ where }: any) => {
+        if (where?.id === 'shop-a') return { ...shopA, _count: { memberships: 2, products: 3, items: 10, sales: 4 } };
+        if (where?.id === 'shop-b') return { ...shopB, _count: { memberships: 1, products: 0, items: 0, sales: 0 } };
+        return null;
+      }),
+      update: vi.fn(async ({ where, data }: any) => ({ ...(where.id === 'shop-a' ? shopA : shopB), ...data })),
+      count: vi.fn(async () => 2),
+    },
+    item: {
+      count: vi.fn(async () => 7),
+      groupBy: vi.fn(async () => [
+        { status: 'IN_STOCK', _count: { _all: 5 } },
+        { status: 'SOLD', _count: { _all: 2 } },
+      ]),
+    },
+    sale: {
+      count: vi.fn(async () => 4),
+      findMany: vi.fn(async () => state.reportSales),
+      aggregate: vi.fn(async (args: any) => {
+        state.saleAggregateArgs = args;
+        return { _sum: { totalAmount: 5000, profit: 1200 } };
+      }),
+    },
+    returnRecord: {
+      findMany: vi.fn(async () => state.returnRecords),
+    },
+    expense: {
+      aggregate: vi.fn(async () => ({ _sum: { amount: 300 } })),
+    },
+    auditLog: {
+      create: vi.fn(async ({ data }: any) => {
+        state.auditCreates.push(data);
+        return { id: 'audit-1', ...data };
+      }),
+      findMany: vi.fn(async () => []),
+      count: vi.fn(async () => 0),
+    },
+    refreshToken: {
+      create: vi.fn(async () => ({})),
+      findMany: vi.fn(async () => state.refreshRecords),
+      update: vi.fn(async () => ({})),
+      updateMany: vi.fn(async () => {
+        state.refreshRevocations += 1;
+        return { count: 1 };
+      }),
+    },
+    $transaction: vi.fn(async (cb: any) => cb(tx)),
+  },
+}));
+
+import { buildServer } from '../src/app.js';
+import prisma from '../src/lib/prisma.js';
+
+let app: Awaited<ReturnType<typeof buildServer>>;
+let adminToken: string;
+let ownerToken: string;
+let sellerToken: string;
+
+const headers = (token?: string) => ({
+  ...(token ? { authorization: `Bearer ${token}` } : {}),
+  'content-type': 'application/json',
+});
+
+describe('SUPERADMIN platform access', () => {
+  beforeAll(async () => {
+    app = await buildServer();
+    ownerUser.passwordHash = await argon2.hash('OwnerPass123');
+    sellerUser.passwordHash = await argon2.hash('SellerPass123');
+    superadminUser.passwordHash = await argon2.hash('AdminPass123');
+    adminToken = app.jwt.sign({ sub: 'user-admin' });
+    ownerToken = app.jwt.sign({ sub: 'user-owner' });
+    sellerToken = app.jwt.sign({ sub: 'user-seller' });
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  it('lets SUPERADMIN list all shops via GET /api/shops', async () => {
+    const response = await app.inject({ method: 'GET', url: '/api/shops', headers: headers(adminToken) });
+    expect(response.statusCode).toBe(200);
+    const body = response.json();
+    expect(body.shops).toHaveLength(2);
+    expect(body.shops.map((s: any) => s.id)).toEqual(['shop-a', 'shop-b']);
+    expect(body.shops[0].status).toBeDefined();
+  });
+
+  it('keeps GET /api/shops membership-scoped for OWNER', async () => {
+    const response = await app.inject({ method: 'GET', url: '/api/shops', headers: headers(ownerToken) });
+    expect(response.statusCode).toBe(200);
+    const body = response.json();
+    expect(body.shops).toHaveLength(1);
+    expect(body.shops[0].id).toBe('shop-a');
+    expect(body.shops[0].role).toBe('OWNER');
+  });
+
+  it('lets SUPERADMIN read platform stats', async () => {
+    const response = await app.inject({ method: 'GET', url: '/api/admin/stats', headers: headers(adminToken) });
+    expect(response.statusCode).toBe(200);
+    const body = response.json();
+    expect(body.shops).toBe(2);
+    expect(body.users).toBe(3);
+    expect(body.totalRevenue).toBe(5000);
+    expect(body.returnedCount).toBe(0);
+  });
+
+  it('counts only active memberships and completed sales in stats', async () => {
+    state.membershipGroupByArgs = null;
+    state.saleAggregateArgs = null;
+    const response = await app.inject({ method: 'GET', url: '/api/admin/stats', headers: headers(adminToken) });
+    expect(response.statusCode).toBe(200);
+    expect(state.membershipGroupByArgs?.where?.active).toBe(true);
+    expect(state.saleAggregateArgs?.where?.status).toBe('COMPLETED');
+  });
+
+  // Discounted two-line sale fixture: line totals 1000 + 500 = 1500,
+  // sale-level discount brings grandTotal to 1200 -> per-line ratio 0.8.
+  const discountedSale = (id = 'sale-1', totalAmount = 1200) => ({
+    id,
+    status: 'COMPLETED',
+    totalAmount,
+    saleItems: [
+      { itemId: 'i1', totalAmount: 1000, costPrice: 400, quantity: 1 },
+      { itemId: 'i2', totalAmount: 500, costPrice: 200, quantity: 1 },
+    ],
+  });
+
+  const returnRecord = (itemId: string, saleId: string | null, sale: any) => ({
+    id: `ret-${itemId}-${saleId ?? 'legacy'}`,
+    itemId,
+    saleId,
+    status: 'RETURNED',
+    sale,
+  });
+
+  it('allocates the sale-level discount proportionally for a single returned item', async () => {
+    state.returnRecords = [returnRecord('i1', 'sale-1', discountedSale())];
+    try {
+      const response = await app.inject({ method: 'GET', url: '/api/admin/stats', headers: headers(adminToken) });
+      expect(response.statusCode).toBe(200);
+      const body = response.json();
+      // refund = 1000 * (1200/1500) = 800; cost 400 -> profit effect 400
+      expect(body.grossRevenue).toBe(5000);
+      expect(body.grossProfit).toBe(1200);
+      expect(body.returnedCount).toBe(1);
+      expect(body.unmatchedReturns).toBe(0);
+      expect(body.returnedRevenue).toBe(800);
+      expect(body.returnedProfit).toBe(400);
+      expect(body.totalRevenue).toBe(4200);
+      expect(body.totalProfit).toBe(800);
+    } finally {
+      state.returnRecords = [];
+    }
+  });
+
+  it('nets multiple returns from the same discounted sale without double-allocating the discount', async () => {
+    state.returnRecords = [
+      returnRecord('i1', 'sale-1', discountedSale()),
+      returnRecord('i2', 'sale-1', discountedSale()),
+    ];
+    try {
+      const response = await app.inject({ method: 'GET', url: '/api/admin/stats', headers: headers(adminToken) });
+      const body = response.json();
+      // refunds: 800 + 400 = 1200 (= full grandTotal); costs: 400 + 200 = 600
+      expect(body.returnedCount).toBe(2);
+      expect(body.returnedRevenue).toBe(1200);
+      expect(body.returnedProfit).toBe(600);
+      expect(body.totalRevenue).toBe(3800);
+      expect(body.totalProfit).toBe(600);
+    } finally {
+      state.returnRecords = [];
+    }
+  });
+
+  it('counts a return-resale-return cycle independently per sale', async () => {
+    const secondCycleSale = {
+      id: 'sale-2',
+      status: 'COMPLETED',
+      totalAmount: 300,
+      saleItems: [{ itemId: 'i1', totalAmount: 300, costPrice: 100, quantity: 1 }],
+    };
+    state.returnRecords = [
+      returnRecord('i1', 'sale-1', discountedSale()),
+      returnRecord('i1', 'sale-2', secondCycleSale),
+    ];
+    try {
+      const response = await app.inject({ method: 'GET', url: '/api/admin/stats', headers: headers(adminToken) });
+      const body = response.json();
+      // 800 (sale-1 share) + 300 (full second-cycle line, ratio 1) = 1100
+      expect(body.returnedCount).toBe(2);
+      expect(body.returnedRevenue).toBe(1100);
+      expect(body.returnedProfit).toBe(600); // (800-400) + (300-100)
+      expect(body.totalRevenue).toBe(3900);
+      expect(body.totalProfit).toBe(600);
+    } finally {
+      state.returnRecords = [];
+    }
+  });
+
+  it('excludes legacy returns with null saleId and reports them as unmatched', async () => {
+    state.returnRecords = [returnRecord('i-legacy', null, null)];
+    try {
+      const response = await app.inject({ method: 'GET', url: '/api/admin/stats', headers: headers(adminToken) });
+      const body = response.json();
+      expect(body.returnedCount).toBe(0);
+      expect(body.unmatchedReturns).toBe(1);
+      expect(body.totalRevenue).toBe(5000);
+      expect(body.totalProfit).toBe(1200);
+    } finally {
+      state.returnRecords = [];
+    }
+  });
+
+  it('agrees with the shop-level profit report on net revenue and profit', async () => {
+    const sale = discountedSale();
+    state.reportSales = [sale];
+    state.returnRecords = [returnRecord('i1', 'sale-1', sale)];
+    vi.mocked(prisma.sale.aggregate).mockResolvedValueOnce({ _sum: { totalAmount: 1200, profit: 600 } } as any);
+    try {
+      const adminRes = await app.inject({ method: 'GET', url: '/api/admin/stats', headers: headers(adminToken) });
+      const reportRes = await app.inject({
+        method: 'GET',
+        url: '/api/reports/profit?shopId=shop-a',
+        headers: headers(ownerToken),
+      });
+      expect(adminRes.statusCode).toBe(200);
+      expect(reportRes.statusCode).toBe(200);
+      const admin = adminRes.json();
+      const report = reportRes.json();
+      // admin: 1200 - 800 = 400 revenue, 600 - 400 = 200 profit
+      // report: grossRevenue 1200, grossCogs 600 -> net revenue 400, cogs 200, grossProfit 200
+      expect(admin.totalRevenue).toBe(report.totalRevenue);
+      expect(admin.totalRevenue).toBe(400);
+      expect(admin.totalProfit).toBe(report.grossProfit);
+      expect(admin.totalProfit).toBe(200);
+      expect(report.costOfGoodsSold).toBe(200);
+    } finally {
+      state.returnRecords = [];
+      state.reportSales = [];
+    }
+  });
+
+  it('returns zeroed stats on an empty platform', async () => {
+    vi.mocked(prisma.shop.count).mockResolvedValueOnce(0);
+    vi.mocked(prisma.user.count).mockResolvedValueOnce(0);
+    vi.mocked(prisma.userShopAccess.groupBy).mockResolvedValueOnce([]);
+    vi.mocked(prisma.item.groupBy).mockResolvedValueOnce([]);
+    vi.mocked(prisma.sale.count).mockResolvedValueOnce(0);
+    vi.mocked(prisma.sale.aggregate).mockResolvedValueOnce({ _sum: { totalAmount: null, profit: null } } as any);
+    vi.mocked(prisma.expense.aggregate).mockResolvedValueOnce({ _sum: { amount: null } } as any);
+
+    const response = await app.inject({ method: 'GET', url: '/api/admin/stats', headers: headers(adminToken) });
+    expect(response.statusCode).toBe(200);
+    const body = response.json();
+    expect(body.shops).toBe(0);
+    expect(body.users).toBe(0);
+    expect(body.memberships).toEqual({});
+    expect(body.items).toEqual({});
+    expect(body.completedSales).toBe(0);
+    expect(body.totalRevenue).toBe(0);
+    expect(body.totalProfit).toBe(0);
+    expect(body.returnedCount).toBe(0);
+    expect(body.totalExpenses).toBe(0);
+  });
+
+  it.each([
+    ['OWNER', () => ownerToken],
+    ['SELLER', () => sellerToken],
+  ])('blocks %s from platform admin endpoints', async (_role, getToken) => {
+    const token = getToken();
+    for (const url of ['/api/admin/stats', '/api/admin/users', '/api/admin/audit-logs', '/api/admin/shops/shop-a']) {
+      const response = await app.inject({ method: 'GET', url, headers: headers(token) });
+      expect(response.statusCode).toBe(403);
+    }
+  });
+
+  it('rejects unauthenticated admin access', async () => {
+    const response = await app.inject({ method: 'GET', url: '/api/admin/stats' });
+    expect(response.statusCode).toBe(401);
+  });
+
+  it('lets SUPERADMIN view any shop details', async () => {
+    const response = await app.inject({ method: 'GET', url: '/api/admin/shops/shop-b', headers: headers(adminToken) });
+    expect(response.statusCode).toBe(200);
+    const body = response.json();
+    expect(body.shop.id).toBe('shop-b');
+    expect(body.shop.status).toBe('SUSPENDED');
+    expect(body.shop.memberCount).toBe(1);
+  });
+
+  it('lets SUPERADMIN suspend a shop and writes an audit log', async () => {
+    state.auditCreates.length = 0;
+    const response = await app.inject({
+      method: 'PATCH',
+      url: '/api/admin/shops/shop-a/status',
+      headers: headers(adminToken),
+      payload: { status: 'SUSPENDED' },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(response.json().shop.status).toBe('SUSPENDED');
+    expect(state.auditCreates).toHaveLength(1);
+    expect(state.auditCreates[0].action).toBe('shop.status.update');
+    expect(state.auditCreates[0].actorEmail).toBe('root@platform.com');
+  });
+
+  it('blocks OWNER from suspending shops', async () => {
+    state.auditCreates.length = 0;
+    const response = await app.inject({
+      method: 'PATCH',
+      url: '/api/admin/shops/shop-a/status',
+      headers: headers(ownerToken),
+      payload: { status: 'SUSPENDED' },
+    });
+    expect(response.statusCode).toBe(403);
+    expect(state.auditCreates).toHaveLength(0);
+  });
+
+  it('suspension blocks shop members from shop-scoped APIs', async () => {
+    const response = await app.inject({ method: 'GET', url: '/api/shops/shop-b', headers: headers(ownerToken) });
+    // owner is not a member of shop-b at all -> still 403
+    expect(response.statusCode).toBe(403);
+
+    // shop-b is SUSPENDED; give owner a temporary membership to prove the check
+    ownerUser.memberships.push({ shopId: 'shop-b', role: 'OWNER', active: true, shop: { ...shopB } });
+    const suspended = await app.inject({ method: 'GET', url: '/api/shops/shop-b', headers: headers(ownerToken) });
+    expect(suspended.statusCode).toBe(403);
+    expect(suspended.json().message).toContain('suspended');
+    ownerUser.memberships.pop();
+  });
+
+  it('lists platform users without sensitive fields', async () => {
+    const response = await app.inject({ method: 'GET', url: '/api/admin/users?page=1&pageSize=10', headers: headers(adminToken) });
+    expect(response.statusCode).toBe(200);
+    const body = response.json();
+    expect(body.users).toHaveLength(3);
+    expect(body.total).toBe(3);
+    expect(JSON.stringify(body)).not.toContain('passwordHash');
+    expect(JSON.stringify(body)).not.toContain('refreshToken');
+    const admin = body.users.find((u: any) => u.id === 'user-admin');
+    expect(admin.platformRole).toBe('SUPERADMIN');
+    expect(admin.memberships).toHaveLength(0);
+  });
+
+  it('lets SUPERADMIN deactivate a user and writes an audit log', async () => {
+    state.auditCreates.length = 0;
+    const response = await app.inject({
+      method: 'PATCH',
+      url: '/api/admin/users/user-seller/status',
+      headers: headers(adminToken),
+      payload: { active: false },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(response.json().user.active).toBe(false);
+    expect(state.auditCreates[0].action).toBe('user.status.update');
+    sellerUser.active = true; // restore fixture
+  });
+
+  it('prevents SUPERADMIN from deactivating their own account', async () => {
+    const response = await app.inject({
+      method: 'PATCH',
+      url: '/api/admin/users/user-admin/status',
+      headers: headers(adminToken),
+      payload: { active: false },
+    });
+    expect(response.statusCode).toBe(400);
+  });
+
+  it('SUPERADMIN can log in with no shop memberships', async () => {
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/auth/login',
+      headers: headers(),
+      payload: { email: 'root@platform.com', password: 'AdminPass123' },
+    });
+    expect(response.statusCode).toBe(200);
+    const body = response.json();
+    expect(body.user.platformRole).toBe('SUPERADMIN');
+    expect(body.user.memberships).toHaveLength(0);
+    expect(JSON.stringify(body)).not.toContain('passwordHash');
+  });
+
+  it('public registration cannot create a SUPERADMIN', async () => {
+    state.registerCreates.length = 0;
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/auth/register',
+      headers: headers(),
+      payload: {
+        name: 'Sneaky Admin',
+        email: 'sneaky@example.com',
+        password: 'Password123',
+        shopName: 'Sneaky Shop',
+        currency: 'ETB',
+        platformRole: 'SUPERADMIN',
+      },
+    });
+    expect([200, 201]).toContain(response.statusCode);
+    expect(state.registerCreates.length).toBeGreaterThan(0);
+    for (const created of state.registerCreates) {
+      expect(created.platformRole).toBeUndefined();
+    }
+  });
+
+  it('profile updates cannot self-promote to SUPERADMIN', async () => {
+    state.userUpdateData.length = 0;
+    const response = await app.inject({
+      method: 'PATCH',
+      url: '/api/auth/profile',
+      headers: headers(ownerToken),
+      payload: { name: 'Renamed Owner', platformRole: 'SUPERADMIN' },
+    });
+    expect(response.statusCode).toBe(200);
+    for (const data of state.userUpdateData) {
+      expect(data.platformRole).toBeUndefined();
+    }
+  });
+
+  it('existing OWNER shop isolation still works', async () => {
+    const response = await app.inject({ method: 'GET', url: '/api/admin/shops/shop-a', headers: headers(ownerToken) });
+    expect(response.statusCode).toBe(403);
+
+    const ownShop = await app.inject({ method: 'GET', url: '/api/shops/shop-a', headers: headers(ownerToken) });
+    expect(ownShop.statusCode).toBe(200);
+  });
+
+  it('lets an active user refresh tokens normally', async () => {
+    state.refreshRecords = [{
+      id: 'rt-active',
+      userId: 'user-seller',
+      tokenHash: await argon2.hash('rt-valid-token-123456'),
+      revokedAt: null,
+      expiresAt: new Date(Date.now() + 86400000),
+      user: { ...sellerUser, active: true },
+    }];
+
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/auth/refresh',
+      headers: headers(),
+      payload: { refreshToken: 'rt-valid-token-123456' },
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json().accessToken).toBeTruthy();
+    expect(response.json().refreshToken).toBeTruthy();
+  });
+
+  it('rejects refresh for a deactivated user and revokes their tokens', async () => {
+    state.refreshRecords = [{
+      id: 'rt-dead',
+      userId: 'user-seller',
+      tokenHash: await argon2.hash('rt-dead-token-123456'),
+      revokedAt: null,
+      expiresAt: new Date(Date.now() + 86400000),
+      user: { ...sellerUser, active: false },
+    }];
+    state.refreshRevocations = 0;
+
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/auth/refresh',
+      headers: headers(),
+      payload: { refreshToken: 'rt-dead-token-123456' },
+    });
+
+    expect(response.statusCode).toBe(401);
+    expect(response.json().message).toContain('inactive');
+    expect(state.refreshRevocations).toBe(1);
+    expect(response.json().accessToken).toBeUndefined();
+  });
+
+  it('revokes outstanding refresh tokens when admin deactivates a user', async () => {
+    state.txRefreshRevocations = 0;
+    const response = await app.inject({
+      method: 'PATCH',
+      url: '/api/admin/users/user-seller/status',
+      headers: headers(adminToken),
+      payload: { active: false },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(state.txRefreshRevocations).toBe(1);
+    sellerUser.active = true; // restore fixture
+  });
+
+  it('rolls back the shop status change when audit insertion fails', async () => {
+    state.auditCreates.length = 0;
+    state.auditShouldFail = true;
+    try {
+      const response = await app.inject({
+        method: 'PATCH',
+        url: '/api/admin/shops/shop-a/status',
+        headers: headers(adminToken),
+        payload: { status: 'SUSPENDED' },
+      });
+      expect(response.statusCode).toBe(500);
+      // The mutation ran inside the transaction and the audit write threw, so
+      // Prisma rolls the whole transaction back — no audit row, no status change.
+      expect(state.auditCreates).toHaveLength(0);
+    } finally {
+      state.auditShouldFail = false;
+    }
+  });
+
+  it('rolls back the user status change when audit insertion fails', async () => {
+    state.auditCreates.length = 0;
+    state.auditShouldFail = true;
+    try {
+      const response = await app.inject({
+        method: 'PATCH',
+        url: '/api/admin/users/user-seller/status',
+        headers: headers(adminToken),
+        payload: { active: false },
+      });
+      expect(response.statusCode).toBe(500);
+      expect(state.auditCreates).toHaveLength(0);
+    } finally {
+      state.auditShouldFail = false;
+      sellerUser.active = true;
+    }
+  });
+});

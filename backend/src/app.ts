@@ -12,6 +12,7 @@ import expensesRoutes from './modules/expenses/expenses.routes.js';
 import reportsRoutes from './modules/reports/reports.routes.js';
 import syncRoutes from './modules/sync/sync.routes.js';
 import teamRoutes from './modules/team/team.routes.js';
+import adminRoutes from './modules/admin/admin.routes.js';
 import { env } from './config/env.js';
 import prisma from './lib/prisma.js';
 import { registerSwagger } from './config/swagger.js';
@@ -29,6 +30,7 @@ type AuthUser = {
   currentShopId?: string;
   currentShopRole?: 'OWNER' | 'SELLER';
   mustChangePassword?: boolean;
+  platformRole?: 'SUPERADMIN';
 };
 
 declare module 'fastify' {
@@ -36,6 +38,7 @@ declare module 'fastify' {
     requireAuth: (request: FastifyRequest, reply: FastifyReply) => Promise<void>;
     requireShopAccess: (shopId: string) => (request: FastifyRequest, reply: FastifyReply) => Promise<void>;
     requireShopRole: (shopId: string, roles: Array<'OWNER' | 'SELLER'>) => (request: FastifyRequest, reply: FastifyReply) => Promise<void>;
+    requireSuperAdmin: (request: FastifyRequest, reply: FastifyReply) => Promise<void>;
   }
 }
 
@@ -84,6 +87,7 @@ export async function buildServer() {
         name: user.name,
         email: user.email,
         mustChangePassword,
+        platformRole: (user as any).platformRole ?? undefined,
         memberships: user.memberships.map((membership: any) => ({
           shopId: membership.shopId,
           role: membership.role,
@@ -128,6 +132,10 @@ export async function buildServer() {
       throw httpError(403, 'You do not have access to this shop.');
     }
 
+    if ((membership as any).shop?.status === 'SUSPENDED') {
+      throw httpError(403, 'This shop has been suspended.');
+    }
+
     (request as any).user = {
       ...requestUser,
       currentShopId: shopId,
@@ -145,6 +153,14 @@ export async function buildServer() {
     const membership = requestUser.memberships?.find((item: any) => item.shopId === shopId);
     if (!membership || !roles.includes(membership.role)) {
       throw httpError(403, 'Insufficient permissions for this action.');
+    }
+  });
+
+  app.decorate('requireSuperAdmin', async (request: FastifyRequest, _reply: FastifyReply) => {
+    await app.requireAuth(request, _reply);
+    const requestUser = getRequestUser(request);
+    if (requestUser?.platformRole !== 'SUPERADMIN') {
+      throw httpError(403, 'Superadmin access required.');
     }
   });
 
@@ -204,6 +220,7 @@ export async function buildServer() {
   await app.register(reportsRoutes, { prefix: '/api' });
   await app.register(syncRoutes, { prefix: '/api' });
   await app.register(teamRoutes, { prefix: '/api' });
+  await app.register(adminRoutes, { prefix: '/api' });
 
   return app;
 }

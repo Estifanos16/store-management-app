@@ -27,6 +27,7 @@ const openApiDocument = {
     { name: 'Expenses', description: 'Shop expenses' },
     { name: 'Reports', description: 'Shop reporting' },
     { name: 'Sync', description: 'Offline synchronization' },
+    { name: 'Admin', description: 'Platform administration (SUPERADMIN only)' },
   ],
   components: {
     securitySchemes: {

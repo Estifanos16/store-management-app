@@ -84,6 +84,9 @@ vi.mock('../src/lib/prisma.js', () => {
       expense: {
         aggregate: vi.fn(async () => state.expenseAggregate),
       },
+      returnRecord: {
+        findMany: vi.fn(async () => []),
+      },
     },
   };
 });

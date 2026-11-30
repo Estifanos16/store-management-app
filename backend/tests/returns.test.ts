@@ -5,7 +5,30 @@ const state = vi.hoisted(() => ({
   returnFindManyCalls: 0,
   soldItems: [] as any[],
   returnRows: [] as any[],
+  item: null as any,
+  saleItem: null as any,
+  existingReturn: null as any,
+  createdReturns: [] as any[],
 }));
+
+const tx = {
+  saleItem: {
+    findFirst: vi.fn(async () => state.saleItem),
+  },
+  returnRecord: {
+    findFirst: vi.fn(async () => state.existingReturn),
+    create: vi.fn(async ({ data }: any) => {
+      state.createdReturns.push(data);
+      return { id: 'ret-new', ...data };
+    }),
+  },
+  item: {
+    update: vi.fn(async () => ({})),
+  },
+  inventoryMovement: {
+    create: vi.fn(async () => ({})),
+  },
+};
 
 const ownerUser = {
   id: 'user-1',
@@ -65,13 +88,24 @@ vi.mock('../src/lib/prisma.js', () => ({
         state.itemFindManyCalls += 1;
         return state.soldItems.map((item) => project(item, select));
       }),
+      findFirst: vi.fn(async () => state.item),
+      update: vi.fn(async () => ({})),
     },
     returnRecord: {
       findMany: vi.fn(async () => {
         state.returnFindManyCalls += 1;
         return state.returnRows;
       }),
+      findFirst: vi.fn(async () => state.existingReturn),
+      create: vi.fn(async ({ data }: any) => {
+        state.createdReturns.push(data);
+        return { id: 'ret-new', ...data };
+      }),
     },
+    inventoryMovement: {
+      create: vi.fn(async () => ({})),
+    },
+    $transaction: vi.fn(async (cb: any) => cb(tx)),
   },
 }));
 
@@ -213,5 +247,76 @@ describe('Returnable items endpoint', () => {
     });
     expect(ownerResponse.json().returns[0].item.costPrice).toBe(50);
     expect(ownerResponse.json().returns[0].createdBy.email).toBe('owner@shop.com');
+  });
+});
+
+describe('Return creation links to the original sale', () => {
+  beforeAll(async () => {
+    app = await buildServer();
+    ownerToken = app.jwt.sign({ sub: 'user-1' });
+    sellerToken = app.jwt.sign({ sub: 'user-2' });
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  const soldItem = { id: 'item-1', shopId: 'shop-1', status: 'SOLD' };
+  const completedSaleItem = {
+    itemId: 'item-1',
+    saleId: 'sale-1',
+    sale: { id: 'sale-1', shopId: 'shop-1', status: 'COMPLETED' },
+  };
+
+  const postReturn = () =>
+    app.inject({
+      method: 'POST',
+      url: '/api/returns',
+      headers: headers(sellerToken),
+      payload: { shopId: 'shop-1', itemId: 'item-1', reason: 'Customer changed mind' },
+    });
+
+  it('stores saleId from the item’s completed sale', async () => {
+    state.item = soldItem;
+    state.saleItem = completedSaleItem;
+    state.existingReturn = null;
+    state.createdReturns = [];
+
+    const response = await postReturn();
+    expect(response.statusCode).toBe(201);
+    expect(state.createdReturns).toHaveLength(1);
+    expect(state.createdReturns[0].saleId).toBe('sale-1');
+    expect(state.createdReturns[0].itemId).toBe('item-1');
+  });
+
+  it('rejects a return when the sale belongs to another shop', async () => {
+    state.item = soldItem;
+    state.saleItem = { ...completedSaleItem, sale: { ...completedSaleItem.sale, shopId: 'shop-2' } };
+    state.createdReturns = [];
+
+    const response = await postReturn();
+    expect(response.statusCode).toBe(400);
+    expect(state.createdReturns).toHaveLength(0);
+  });
+
+  it('rejects a return when no completed sale exists for the item', async () => {
+    state.item = soldItem;
+    state.saleItem = null;
+    state.createdReturns = [];
+
+    const response = await postReturn();
+    expect(response.statusCode).toBe(400);
+    expect(state.createdReturns).toHaveLength(0);
+  });
+
+  it('rejects a duplicate return for the same item and sale', async () => {
+    state.item = soldItem;
+    state.saleItem = completedSaleItem;
+    state.existingReturn = { id: 'ret-old', itemId: 'item-1', saleId: 'sale-1' };
+    state.createdReturns = [];
+
+    const response = await postReturn();
+    expect(response.statusCode).toBe(409);
+    expect(state.createdReturns).toHaveLength(0);
   });
 });

@@ -61,9 +61,34 @@ const returnsRoutes: FastifyPluginAsync = async (fastify) => {
     }
 
     const record = await prisma.$transaction(async (tx: any) => {
+      // Resolve the sale this return belongs to: the item's most recent sale
+      // line. This stays correct even if the item is later restocked and sold
+      // again, because each return captures the saleId active at return time.
+      const saleItem = await tx.saleItem.findFirst({
+        where: { itemId: payload.itemId },
+        orderBy: { createdAt: 'desc' },
+        include: { sale: { select: { id: true, shopId: true, status: true } } },
+      });
+
+      if (!saleItem?.sale || saleItem.sale.shopId !== payload.shopId || saleItem.sale.status !== 'COMPLETED') {
+        const error = new Error('No completed sale found for this item in this shop.');
+        (error as any).statusCode = 400;
+        throw error;
+      }
+
+      const duplicate = await tx.returnRecord.findFirst({
+        where: { itemId: payload.itemId, saleId: saleItem.saleId },
+      });
+      if (duplicate) {
+        const error = new Error('This item has already been returned for that sale.');
+        (error as any).statusCode = 409;
+        throw error;
+      }
+
       const created = await tx.returnRecord.create({
         data: {
           shopId: payload.shopId,
+          saleId: saleItem.saleId,
           itemId: payload.itemId,
           createdByUserId: requestUser.id,
           reason: payload.reason,

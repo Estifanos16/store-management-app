@@ -1,5 +1,6 @@
 import { FastifyPluginAsync } from 'fastify';
 import prisma from '../../lib/prisma.js';
+import { computeReturnAdjustments } from '../../lib/returnAdjustments.js';
 
 const reportsRoutes: FastifyPluginAsync = async (fastify) => {
   fastify.get('/reports/dashboard', {
@@ -80,24 +81,29 @@ const reportsRoutes: FastifyPluginAsync = async (fastify) => {
 
     await fastify.requireShopRole(shopId, ['OWNER'])(request, reply);
 
-    // NOTE: returned items are NOT netted out of revenue or COGS. ReturnRecord
-    // rows do not currently link back to their Sale/SaleItem (saleId is never
-    // populated by POST /returns), so a returned sale still contributes its
-    // totalAmount to revenue and its costPrice*quantity to COGS. Gross profit
-    // is unaffected (both sides remain counted), but revenue and COGS are
-    // overstated by the value of returned sales. To fix this properly, returns
-    // would need to create negative SaleItem rows (or adjustment records)
-    // against the original sale so reports can sum net amounts.
+    // Returns are netted via ReturnRecord.saleId -> Sale -> SaleItem using the
+    // same allocation as admin stats: the sale-level discount is spread
+    // proportionally across the original sale's lines, so revenue, COGS, and
+    // profit all reflect only items that were not returned.
     const sales = await prisma.sale.findMany({
       where: { shopId },
       include: { saleItems: true },
     });
 
-    const totalRevenue = sales.reduce((sum: number, sale: any) => sum + Number(sale.totalAmount), 0);
-    const costOfGoodsSold = sales.reduce((sum: number, sale: any) => {
+    const returnRecords = await prisma.returnRecord.findMany({
+      where: { shopId, status: 'RETURNED' },
+      include: { sale: { include: { saleItems: true } } },
+    });
+    const returnAdj = computeReturnAdjustments(returnRecords);
+
+    const grossRevenue = sales.reduce((sum: number, sale: any) => sum + Number(sale.totalAmount), 0);
+    const grossCogs = sales.reduce((sum: number, sale: any) => {
       const soldItemsCost = sale.saleItems.reduce((sum: number, item: any) => sum + Number(item.costPrice) * (item.quantity ?? 1), 0);
       return sum + soldItemsCost;
     }, 0);
+
+    const totalRevenue = grossRevenue - returnAdj.revenue;
+    const costOfGoodsSold = grossCogs - returnAdj.cost;
 
     const totalExpenses = await prisma.expense.aggregate({ where: { shopId }, _sum: { amount: true } });
     const expensesValue = Number(totalExpenses._sum.amount ?? 0);

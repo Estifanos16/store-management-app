@@ -8,8 +8,8 @@ const shopsRoutes: FastifyPluginAsync = async (fastify) => {
   fastify.get('/shops', {
     schema: {
       tags: ['Shops'],
-      summary: 'List shops for current user',
-      description: 'Returns all active shops the current authenticated user belongs to.',
+      summary: 'List shops',
+      description: 'SUPERADMIN receives all shops on the platform. Other users receive only the active shops they belong to.',
       response: {
         200: { type: 'object', properties: { shops: { type: 'array' } } },
         401: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
@@ -20,6 +20,26 @@ const shopsRoutes: FastifyPluginAsync = async (fastify) => {
     const requestUser = (request as any).user as any;
     if (!requestUser) {
       reply.code(401).send({ error: 'Unauthorized', message: 'Authentication required.' });
+      return;
+    }
+
+    // SUPERADMIN sees every shop on the platform; everyone else stays
+    // scoped to their own memberships.
+    if (requestUser.platformRole === 'SUPERADMIN') {
+      const shops = await prisma.shop.findMany({
+        include: { _count: { select: { memberships: true } } },
+        orderBy: { createdAt: 'desc' },
+      });
+      reply.send({
+        shops: shops.map((shop: any) => ({
+          id: shop.id,
+          name: shop.name,
+          currency: shop.currency,
+          status: shop.status,
+          memberCount: shop._count.memberships,
+          createdAt: shop.createdAt,
+        })),
+      });
       return;
     }
 
