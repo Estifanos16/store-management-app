@@ -90,6 +90,7 @@ interface BackendUser {
   email: string;
   active: boolean;
   mustChangePassword?: boolean;
+  platformRole?: 'SUPERADMIN' | null;
   memberships: Array<{
     shopId: string;
     role: 'OWNER' | 'SELLER';
@@ -108,16 +109,24 @@ const shouldUseMock = async (): Promise<boolean> => {
 };
 
 const convertBackendUser = (backendUser: BackendUser): User => {
+  const isSuperAdmin = backendUser.platformRole === 'SUPERADMIN';
   const membership = backendUser.memberships?.[0];
   return {
     id: backendUser.id,
     name: backendUser.name,
     email: backendUser.email,
     phone: '',
-    role: membership?.role === 'OWNER' ? 'owner' : 'seller',
+    // SUPERADMIN is a platform role, not a shop membership role — it must
+    // never be coerced into owner/seller. Shop-less users get no shop role.
+    role: isSuperAdmin
+      ? 'superadmin'
+      : membership?.role === 'OWNER'
+        ? 'owner'
+        : 'seller',
     shopId: membership?.shopId || '',
     active: backendUser.active,
     mustChangePassword: Boolean(backendUser.mustChangePassword),
+    platformRole: isSuperAdmin ? 'SUPERADMIN' : undefined,
     memberships: backendUser.memberships || [],
   };
 };

@@ -12,6 +12,7 @@ import {
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { authApi } from '../src/services/api/authApi';
+import { useAuth } from '../src/contexts/AuthContext';
 import Colors from '../constants/Colors';
 import { useColorScheme } from '../components/useColorScheme';
 
@@ -22,6 +23,7 @@ export default function LoginScreen() {
   const [useMock, setUseMock] = useState(false);
   const router = useRouter();
   const colorScheme = useColorScheme();
+  const { refreshUser } = useAuth();
 
   const handleLogin = async () => {
     if (!identifier.trim() || !password.trim()) {
@@ -37,11 +39,18 @@ export default function LoginScreen() {
       }
       
       const response = await authApi.login(identifier, password);
+      // Populate AuthContext (user + shop memberships) — without this the
+      // shop-selection screen has no user and spins forever until restart.
+      await refreshUser();
       Alert.alert('Success', 'Login successful', [
         {
           text: 'OK',
           onPress: () => {
-            router.replace('/shop-selection');
+            if (response.user.mustChangePassword) {
+              router.replace('/change-password');
+            } else {
+              router.replace('/shop-selection');
+            }
           },
         },
       ]);

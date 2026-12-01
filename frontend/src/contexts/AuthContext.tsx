@@ -16,6 +16,7 @@ interface AuthContextType {
   isLoading: boolean;
   isOwner: boolean;
   isSeller: boolean;
+  isSuperAdmin: boolean;
   currentShop: Shop | null;
   shops: Shop[];
   setCurrentShop: (shop: Shop) => Promise<void>;
@@ -121,6 +122,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     isLoading,
     isOwner: currentShop?.role === 'OWNER',
     isSeller: currentShop?.role === 'SELLER',
+    // Platform-level role; SUPERADMIN has no shop memberships by design.
+    isSuperAdmin: user?.platformRole === 'SUPERADMIN' || user?.role === 'superadmin',
     currentShop,
     shops,
     setCurrentShop,

@@ -48,8 +48,14 @@ export default function ChangePasswordScreen() {
     try {
       await authApi.changePassword(current, next);
       await refreshUser();
+      // SUPERADMIN has no shop memberships — send them to shop-selection
+      // (empty state + logout) instead of the shop tabs.
+      const target =
+        user?.platformRole === 'SUPERADMIN' || user?.role === 'superadmin'
+          ? '/shop-selection'
+          : '/(tabs)';
       Alert.alert('Password updated', 'Your password has been changed.', [
-        { text: 'OK', onPress: () => router.replace('/(tabs)') },
+        { text: 'OK', onPress: () => router.replace(target) },
       ]);
     } catch (error) {
       Alert.alert('Error', error instanceof Error ? error.message : 'Failed to change password');

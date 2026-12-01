@@ -1,4 +1,4 @@
-export type UserRole = 'owner' | 'seller';
+export type UserRole = 'owner' | 'seller' | 'superadmin';
 export type ItemStatus = 'in_stock' | 'sold' | 'returned' | 'damaged' | 'lost';
 export interface ShopMembership {
     shopId: string;
@@ -21,6 +21,7 @@ export interface User {
     shopId: string;
     active: boolean;
     mustChangePassword?: boolean;
+    platformRole?: 'SUPERADMIN';
     memberships?: ShopMembership[];
 }
 export interface Product {

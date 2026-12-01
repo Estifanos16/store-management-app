@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { SymbolView } from 'expo-symbols';
 import { Link, Tabs, useRouter } from 'expo-router';
 import { Platform, Pressable } from 'react-native';
@@ -9,8 +10,16 @@ import { useAuth } from '@/src/contexts/AuthContext';
 
 export default function TabLayout() {
   const colorScheme = useColorScheme();
-  const { isOwner } = useAuth();
+  const { isOwner, isSuperAdmin } = useAuth();
   const router = useRouter();
+
+  // SUPERADMIN has no shop memberships; shop screens are unreachable for
+  // them even via direct navigation.
+  useEffect(() => {
+    if (isSuperAdmin) {
+      router.replace('/shop-selection');
+    }
+  }, [isSuperAdmin, router]);
 
   const HeaderGearButton = () => (
     <Pressable

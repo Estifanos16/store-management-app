@@ -12,18 +12,22 @@ export default function DashboardScreen() {
   const colorScheme = useColorScheme();
   const colors = Colors[colorScheme];
   const router = useRouter();
-  const { isOwner, isSeller, currentShop } = useAuth();
+  const { isOwner, isSeller, isSuperAdmin, currentShop } = useAuth();
 
   const [dashboardData, setDashboardData] = useState<any>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   const loadDashboard = async () => {
-    if (!currentShop) return;
+    if (!currentShop) {
+      setDashboardData({});
+      setIsLoading(false);
+      return;
+    }
 
     // Reports are owner-only; sellers get a minimal dashboard without
     // financial data instead of a failing API call.
-    if (isSeller) {
+    if (isSeller || isSuperAdmin) {
       setDashboardData({});
       setIsLoading(false);
       return;
@@ -35,18 +39,7 @@ export default function DashboardScreen() {
       setDashboardData(data);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load dashboard');
-      // Set mock data as fallback
-      setDashboardData({
-        todaySales: 1250.50,
-        todayProfit: 325.00,
-        lowStockCount: 5,
-        totalItems: 247,
-        recentActivity: [
-          { type: 'sale', title: 'Sale #1234', subtitle: '2 minutes ago • $45.00' },
-          { type: 'product', title: 'New Product Added', subtitle: '15 minutes ago • Wireless Mouse' },
-          { type: 'stock', title: 'Stock Low', subtitle: '1 hour ago • USB-C Cable (3 left)' },
-        ],
-      });
+      setDashboardData({});
     } finally {
       setIsLoading(false);
     }
@@ -68,10 +61,17 @@ export default function DashboardScreen() {
     );
   }
 
-  const todaySales = dashboardData?.todaySales || 0;
-  const todayProfit = dashboardData?.todayProfit || 0;
-  const lowStockCount = dashboardData?.lowStockCount || 0;
-  const totalItems = dashboardData?.totalItems || 0;
+  // GET /reports/dashboard returns { inventory, financials } — all-time
+  // totals. financials.revenue is GROSS (returns are not netted on this
+  // endpoint) and financials.netProfit is only revenue − expenses — it does
+  // NOT deduct cost of goods sold, so it must not be labeled "Net Profit".
+  // True net profit (COGS- and return-adjusted) lives on /reports/profit.
+  const inventory = dashboardData?.inventory || {};
+  const financials = dashboardData?.financials || {};
+  const revenue = financials.revenue || 0;
+  const expenses = financials.expenses || 0;
+  const inStockCount = inventory.inStock || 0;
+  const returnedCount = inventory.returned || 0;
   const recentActivity = dashboardData?.recentActivity || [];
 
   return (
@@ -95,19 +95,15 @@ export default function DashboardScreen() {
         {isOwner && (
           <View style={styles.cardsContainer}>
             <StatTile
-              title="Today's Sales"
-              value={formatCurrency(todaySales)}
+              title="Revenue"
+              value={formatCurrency(revenue)}
               icon={{ ios: 'dollarsign.circle', android: 'attach_money', web: 'attach_money' }}
-              trend="+12.5%"
-              trendLabel="vs yesterday"
               color="primary"
             />
             <StatTile
-              title="Today's Profit"
-              value={formatCurrency(todayProfit)}
+              title="Expenses"
+              value={formatCurrency(expenses)}
               icon={{ ios: 'chart.line.uptrend.xyaxis', android: 'assessment', web: 'assessment' }}
-              trend="+8.3%"
-              trendLabel="vs yesterday"
               color="success"
             />
           </View>
@@ -116,16 +112,16 @@ export default function DashboardScreen() {
         {isOwner && (
           <View style={styles.cardsContainer}>
             <StatTile
-              title="Low Stock Alerts"
-              value={lowStockCount}
-              icon={{ ios: 'exclamationmark.triangle', android: 'warning', web: 'warning' }}
-              color="warning"
-            />
-            <StatTile
               title="Items in Stock"
-              value={totalItems}
+              value={inStockCount}
               icon={{ ios: 'cube', android: 'inventory', web: 'inventory' }}
               color="primary"
+            />
+            <StatTile
+              title="Returned Items"
+              value={returnedCount}
+              icon={{ ios: 'arrow.uturn.backward', android: 'undo', web: 'undo' }}
+              color="warning"
             />
           </View>
         )}

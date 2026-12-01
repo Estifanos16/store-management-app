@@ -94,17 +94,25 @@ function RootLayoutNav({ isAuthenticated, user }: { isAuthenticated: boolean; us
   const effectiveUser = authUser ?? user;
   const mustChangePassword = Boolean(effectiveUser?.mustChangePassword);
 
+  const platformRole = effectiveUser?.platformRole;
+  const userRole = effectiveUser?.role;
+
   useEffect(() => {
     if (isAuthenticated) {
       if (mustChangePassword) {
         router.replace('/change-password');
+      } else if (platformRole === 'SUPERADMIN' || userRole === 'superadmin') {
+        // Platform admins have no shop memberships; the shop-selection
+        // screen shows the empty state with a logout option until a
+        // dedicated platform dashboard exists.
+        router.replace('/shop-selection');
       } else {
         router.replace('/(tabs)');
       }
     } else {
       router.replace('/login');
     }
-  }, [isAuthenticated, mustChangePassword, router]);
+  }, [isAuthenticated, mustChangePassword, platformRole, userRole, router]);
 
   return (
     <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>

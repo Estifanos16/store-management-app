@@ -25,7 +25,10 @@ export default function ReportsScreen() {
   const [error, setError] = useState<string | null>(null);
 
   const loadReports = async () => {
-    if (!currentShop) return;
+    if (!currentShop) {
+      setIsLoading(false);
+      return;
+    }
     
     try {
       setError(null);
@@ -101,12 +104,13 @@ export default function ReportsScreen() {
 
         {isOwner && profitData && (
           <>
-            {/* Revenue Section */}
+            {/* Revenue Section — /reports/profit returns return-adjusted
+                (net) figures: totalRevenue already excludes refunded items. */}
             <Text style={[styles.sectionTitle, { color: colors.text }]}>Revenue</Text>
             <View style={styles.cardsContainer}>
               <StatTile
-                title="Total Revenue"
-                value={formatCurrency(profitData.revenue || 0)}
+                title="Net Revenue"
+                value={formatCurrency(profitData.totalRevenue || 0)}
                 icon={{ ios: 'dollarsign.circle', android: 'attach_money', web: 'attach_money' }}
                 color="primary"
               />
@@ -124,7 +128,7 @@ export default function ReportsScreen() {
               <View style={styles.costRow}>
                 <Text style={[styles.costLabel, { color: colors.textSecondary }]}>Cost of Goods Sold</Text>
                 <Text style={[styles.costValue, { color: colors.text }]}>
-                  {formatCurrency(profitData.cogs || 0)}
+                  {formatCurrency(profitData.costOfGoodsSold || 0)}
                 </Text>
               </View>
               <View style={styles.costRow}>
@@ -136,7 +140,7 @@ export default function ReportsScreen() {
               <View style={[styles.costRow, styles.totalCostRow]}>
                 <Text style={[styles.totalCostLabel, { color: colors.text }]}>Total Costs</Text>
                 <Text style={[styles.totalCostValue, { color: colors.error }]}>
-                  {formatCurrency((profitData.cogs || 0) + (profitData.expenses || 0))}
+                  {formatCurrency((profitData.costOfGoodsSold || 0) + (profitData.expenses || 0))}
                 </Text>
               </View>
             </Card>
@@ -162,27 +166,13 @@ export default function ReportsScreen() {
                   Profit Margin
                 </Text>
                 <Text style={[styles.marginValue, { color: colors.success }]}>
-                  {profitData.profitMargin ? `${profitData.profitMargin.toFixed(1)}%` : '0%'}
+                  {profitData.totalRevenue
+                    ? `${((profitData.netProfit / profitData.totalRevenue) * 100).toFixed(1)}%`
+                    : '0%'}
                 </Text>
               </View>
             </Card>
 
-            {/* Additional Metrics */}
-            <Text style={[styles.sectionTitle, { color: colors.text }]}>Performance</Text>
-            <View style={styles.cardsContainer}>
-              <StatTile
-                title="Total Sales"
-                value={profitData.totalSales || 0}
-                icon={{ ios: 'cart', android: 'shopping_cart', web: 'shopping_cart' }}
-                color="primary"
-              />
-              <StatTile
-                title="Avg. Sale Value"
-                value={formatCurrency(profitData.avgSaleValue || 0)}
-                icon={{ ios: 'equal', android: 'equal', web: 'equal' }}
-                color="primary"
-              />
-            </View>
           </>
         )}
 

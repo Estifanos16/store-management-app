@@ -12,7 +12,7 @@ export default function ModalScreen() {
   const router = useRouter();
   const { theme, toggleTheme, isSystem, setSystemTheme } = useTheme();
   const colors = Colors[theme];
-  const { user, isOwner, isSeller } = useAuth();
+  const { user, isOwner, isSeller, isSuperAdmin } = useAuth();
 
   const handleLogout = async () => {
     Alert.alert(
@@ -37,6 +37,7 @@ export default function ModalScreen() {
   };
 
   const getRoleDisplay = () => {
+    if (isSuperAdmin) return 'Super Admin';
     if (isOwner) return 'Owner';
     if (isSeller) return 'Seller';
     return 'Unknown';

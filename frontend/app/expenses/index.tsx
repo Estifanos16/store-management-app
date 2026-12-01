@@ -24,7 +24,7 @@ export default function ExpensesScreen() {
   const router = useRouter();
   const colorScheme = useColorScheme();
   const colors = Colors[colorScheme];
-  const { currentShop } = useAuth();
+  const { currentShop, isOwner } = useAuth();
 
   const [expenses, setExpenses] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -39,7 +39,11 @@ export default function ExpensesScreen() {
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const loadExpenses = async () => {
-    if (!currentShop) return;
+    // Expenses are owner-only on the backend; don't fire a guaranteed 403.
+    if (!currentShop || !isOwner) {
+      setIsLoading(false);
+      return;
+    }
     
     try {
       setError(null);
@@ -142,6 +146,24 @@ export default function ExpensesScreen() {
     return (
       <View style={[styles.container, { backgroundColor: colors.background }]}>
         <ActivityIndicator size="large" color={colors.primary} />
+      </View>
+    );
+  }
+
+  if (!isOwner) {
+    return (
+      <View style={[styles.container, { backgroundColor: colors.background }]}>
+        <View style={styles.emptyContainer}>
+          <SymbolView
+            name={{ ios: 'lock', android: 'lock', web: 'lock' }}
+            tintColor={colors.warning}
+            size={48}
+          />
+          <Text style={[styles.emptyText, { color: colors.text }]}>Owner Access Required</Text>
+          <Text style={[styles.emptySubtext, { color: colors.textSecondary }]}>
+            Expense tracking is only available to shop owners
+          </Text>
+        </View>
       </View>
     );
   }
