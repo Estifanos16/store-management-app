@@ -102,10 +102,9 @@ function RootLayoutNav({ isAuthenticated, user }: { isAuthenticated: boolean; us
       if (mustChangePassword) {
         router.replace('/change-password');
       } else if (platformRole === 'SUPERADMIN' || userRole === 'superadmin') {
-        // Platform admins have no shop memberships; the shop-selection
-        // screen shows the empty state with a logout option until a
-        // dedicated platform dashboard exists.
-        router.replace('/shop-selection');
+        // Platform admins have no shop memberships; they use the dedicated
+        // /admin interface instead of shop-scoped screens.
+        router.replace('/admin/overview');
       } else {
         router.replace('/(tabs)');
       }

@@ -213,6 +213,15 @@ export default function ShopSelectionScreen() {
 
         {/* Logout Button */}
         <View style={styles.logoutSection}>
+          {isSuperAdmin && (
+            <Button
+              title="Open Admin Panel"
+              onPress={() => router.push('/admin/overview')}
+              variant="primary"
+              icon={{ ios: 'slider.horizontal.3', android: 'tune', web: 'tune' }}
+              style={styles.adminButton}
+            />
+          )}
           <Button
             title="Switch Account"
             onPress={handleLogout}
@@ -311,5 +320,8 @@ const styles = StyleSheet.create({
   },
   logoutSection: {
     marginTop: 32,
+  },
+  adminButton: {
+    marginBottom: 12,
   },
 });

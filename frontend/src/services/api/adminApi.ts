@@ -1,0 +1,151 @@
+import { API_BASE_URL, getAuthHeaders } from './client';
+
+export interface AdminStats {
+  shops: number;
+  users: number;
+  memberships: Record<string, number>;
+  items: Record<string, number>;
+  completedSales: number;
+  totalRevenue: number;
+  totalProfit: number;
+  grossRevenue: number;
+  grossProfit: number;
+  returnedCount: number;
+  unmatchedReturns: number;
+  returnedRevenue: number;
+  returnedProfit: number;
+  // Prisma Decimal aggregates serialize as strings over JSON.
+  totalExpenses: number | string;
+}
+
+export interface AdminShopDetail {
+  id: string;
+  name: string;
+  address?: string | null;
+  phone?: string | null;
+  currency: string;
+  status: 'ACTIVE' | 'SUSPENDED';
+  createdAt: string;
+  updatedAt: string;
+  memberCount: number;
+  productCount: number;
+  itemCount: number;
+  soldItemCount: number;
+  saleCount: number;
+  // Prisma Decimal aggregate serializes as a string over JSON.
+  totalRevenue: number | string;
+}
+
+export interface AdminUser {
+  id: string;
+  name: string;
+  email: string;
+  active: boolean;
+  mustChangePassword: boolean;
+  platformRole?: 'SUPERADMIN' | null;
+  memberships: {
+    shopId: string;
+    role: 'OWNER' | 'SELLER';
+    active: boolean;
+    shop?: { id: string; name: string; status: string };
+  }[];
+  createdAt: string;
+}
+
+export interface AdminAuditLog {
+  id: string;
+  actorUserId?: string | null;
+  actorEmail?: string | null;
+  action: string;
+  resource?: string | null;
+  metadata?: Record<string, unknown> | null;
+  createdAt: string;
+}
+
+async function parseError(response: Response, fallback: string): Promise<never> {
+  const error = await response.json().catch(() => ({}));
+  throw new Error(error.message || fallback);
+}
+
+function buildQuery(params: Record<string, string | number | undefined>): string {
+  const entries = Object.entries(params).filter(([, v]) => v !== undefined && v !== '');
+  if (entries.length === 0) return '';
+  return '?' + entries.map(([k, v]) => `${k}=${encodeURIComponent(String(v))}`).join('&');
+}
+
+export const adminApi = {
+  async getStats(): Promise<AdminStats> {
+    const response = await fetch(`${API_BASE_URL}/api/admin/stats`, {
+      headers: await getAuthHeaders(),
+    });
+    if (!response.ok) await parseError(response, 'Failed to load platform stats');
+    return await response.json();
+  },
+
+  async getShop(shopId: string): Promise<AdminShopDetail> {
+    const response = await fetch(`${API_BASE_URL}/api/admin/shops/${shopId}`, {
+      headers: await getAuthHeaders(),
+    });
+    if (!response.ok) await parseError(response, 'Failed to load shop details');
+    const data = await response.json();
+    return data.shop;
+  },
+
+  async updateShopStatus(shopId: string, status: 'ACTIVE' | 'SUSPENDED'): Promise<AdminShopDetail> {
+    const response = await fetch(`${API_BASE_URL}/api/admin/shops/${shopId}/status`, {
+      method: 'PATCH',
+      headers: await getAuthHeaders(),
+      body: JSON.stringify({ status }),
+    });
+    if (!response.ok) await parseError(response, 'Failed to update shop status');
+    const data = await response.json();
+    return data.shop;
+  },
+
+  async getUsers(params: {
+    page?: number;
+    pageSize?: number;
+    q?: string;
+    role?: 'OWNER' | 'SELLER' | 'SUPERADMIN';
+  } = {}): Promise<{ users: AdminUser[]; total: number; page: number; pageSize: number }> {
+    const response = await fetch(
+      `${API_BASE_URL}/api/admin/users${buildQuery({
+        page: params.page ?? 1,
+        pageSize: params.pageSize ?? 20,
+        q: params.q,
+        role: params.role,
+      })}`,
+      { headers: await getAuthHeaders() },
+    );
+    if (!response.ok) await parseError(response, 'Failed to load users');
+    return await response.json();
+  },
+
+  async updateUserStatus(userId: string, active: boolean): Promise<AdminUser> {
+    const response = await fetch(`${API_BASE_URL}/api/admin/users/${userId}/status`, {
+      method: 'PATCH',
+      headers: await getAuthHeaders(),
+      body: JSON.stringify({ active }),
+    });
+    if (!response.ok) await parseError(response, 'Failed to update user status');
+    const data = await response.json();
+    return data.user;
+  },
+
+  async getAuditLogs(params: {
+    page?: number;
+    pageSize?: number;
+    action?: string;
+  } = {}): Promise<{ logs: AdminAuditLog[]; total: number; page: number; pageSize: number }> {
+    const response = await fetch(
+      `${API_BASE_URL}/api/admin/audit-logs${buildQuery({
+        page: params.page ?? 1,
+        pageSize: params.pageSize ?? 20,
+        action: params.action,
+      })}`,
+      { headers: await getAuthHeaders() },
+    );
+    if (!response.ok) await parseError(response, 'Failed to load audit logs');
+    return await response.json();
+  },
+};

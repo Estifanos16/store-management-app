@@ -48,6 +48,8 @@ export default function LoginScreen() {
           onPress: () => {
             if (response.user.mustChangePassword) {
               router.replace('/change-password');
+            } else if (response.user.platformRole === 'SUPERADMIN' || response.user.role === 'superadmin') {
+              router.replace('/admin/overview');
             } else {
               router.replace('/shop-selection');
             }

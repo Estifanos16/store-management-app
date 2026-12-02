@@ -92,7 +92,11 @@ export default function ProfileScreen() {
             />
             <Text style={[styles.infoLabel, { color: colors.textSecondary }]}>Role</Text>
             <Text style={[styles.infoValue, { color: colors.text }]}>
-              {currentShop?.role === 'OWNER' ? 'Owner' : 'Seller'}
+              {user?.platformRole === 'SUPERADMIN' || user?.role === 'superadmin'
+                ? 'Super Admin'
+                : currentShop?.role === 'OWNER'
+                  ? 'Owner'
+                  : 'Seller'}
             </Text>
           </View>
 
