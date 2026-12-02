@@ -99,51 +99,53 @@ export default function TabLayout() {
           ),
         }}
       />
-      {isOwner && (
-        <Tabs.Screen
-          name="reports"
-          options={{
-            title: 'Reports',
-            headerRight: () => <HeaderGearButton />,
-            tabBarIcon: ({ color }) => (
-              <SymbolView
-                name={{
-                  ios: 'chart.line.uptrend.xyaxis',
-                  android: 'assessment',
-                  web: 'assessment',
-                }}
-                tintColor={color}
-                size={28}
-              />
-            ),
-          }}
-        />
-      )}
-      {isOwner && (
-        <Tabs.Screen
-          name="settings"
-          options={{
-            title: 'Settings',
-            headerRight: () => <HeaderGearButton />,
-            tabBarIcon: ({ color }) => (
-              <SymbolView
-                name={{
-                  ios: 'gearshape',
-                  android: 'settings',
-                  web: 'settings',
-                }}
-                tintColor={color}
-                size={28}
-              />
-            ),
-          }}
-        />
-      )}
-      {isOwner && (
-        <Tabs.Screen
-          name="print-test"
+      {/* Owner-only tabs stay registered but are hidden from the tab bar for
+          sellers via href: null (conditional Tabs.Screen children trigger
+          "Layout children must be of type Screen" warnings). The screens
+          themselves still enforce owner checks. */}
+      <Tabs.Screen
+        name="reports"
+        options={{
+          title: 'Reports',
+          href: isOwner ? undefined : null,
+          headerRight: () => <HeaderGearButton />,
+          tabBarIcon: ({ color }) => (
+            <SymbolView
+              name={{
+                ios: 'chart.line.uptrend.xyaxis',
+                android: 'assessment',
+                web: 'assessment',
+              }}
+              tintColor={color}
+              size={28}
+            />
+          ),
+        }}
+      />
+      <Tabs.Screen
+        name="settings"
+        options={{
+          title: 'Settings',
+          href: isOwner ? undefined : null,
+          headerRight: () => <HeaderGearButton />,
+          tabBarIcon: ({ color }) => (
+            <SymbolView
+              name={{
+                ios: 'gearshape',
+                android: 'settings',
+                web: 'settings',
+              }}
+              tintColor={color}
+              size={28}
+            />
+          ),
+        }}
+      />
+      <Tabs.Screen
+        name="print-test"
         options={{
           title: 'Print',
+          href: isOwner ? undefined : null,
           headerRight: () => <HeaderGearButton />,
           tabBarIcon: ({ color }) => (
             <SymbolView
@@ -157,8 +159,7 @@ export default function TabLayout() {
             />
           ),
         }}
-        />
-      )}
+      />
     </Tabs>
   );
 }

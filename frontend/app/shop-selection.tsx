@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   View,
   Text,
@@ -10,6 +10,7 @@ import {
 import { useRouter } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useAuth } from '../src/contexts/AuthContext';
+import { shopsApi, ShopSummary } from '../src/services/api/shopsApi';
 import Colors from '../constants/Colors';
 import { useColorScheme } from '../components/useColorScheme';
 import { Card, Button } from '../src/components/common';
@@ -18,8 +19,36 @@ export default function ShopSelectionScreen() {
   const router = useRouter();
   const colorScheme = useColorScheme();
   const colors = Colors[colorScheme];
-  const { user, shops, setCurrentShop, logout } = useAuth();
+  const { user, shops, setCurrentShop, logout, isSuperAdmin } = useAuth();
   const [isLoading, setIsLoading] = useState(false);
+
+  // SUPERADMIN has no shop memberships, so the membership-derived list is
+  // always empty. Fetch the platform-wide shop list from GET /api/shops and
+  // render it read-only — selecting a shop would imply a membership role
+  // the backend does not grant.
+  const [platformShops, setPlatformShops] = useState<ShopSummary[]>([]);
+  const [platformLoading, setPlatformLoading] = useState(false);
+  const [platformError, setPlatformError] = useState<string | null>(null);
+
+  const loadPlatformShops = async () => {
+    setPlatformLoading(true);
+    setPlatformError(null);
+    try {
+      const data = await shopsApi.getShops();
+      setPlatformShops(data);
+    } catch (err) {
+      setPlatformError(err instanceof Error ? err.message : 'Failed to load shops');
+    } finally {
+      setPlatformLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!isSuperAdmin) return;
+    // Defer so the loading-state update is not synchronous in the effect body.
+    const timer = setTimeout(loadPlatformShops, 0);
+    return () => clearTimeout(timer);
+  }, [isSuperAdmin]);
 
   const handleSelectShop = async (shop: any) => {
     setIsLoading(true);
@@ -64,12 +93,80 @@ export default function ShopSelectionScreen() {
           </Text>
         </View>
 
-        {/* Shop Selection */}
+        {/* Shop Selection — SUPERADMIN gets a read-only platform list */}
         <Text style={[styles.sectionTitle, { color: colors.text }]}>
-          Select a Shop
+          {isSuperAdmin ? 'All Shops' : 'Select a Shop'}
         </Text>
 
-        {shops.length === 0 ? (
+        {isSuperAdmin ? (
+          platformLoading ? (
+            <View style={styles.stateContainer}>
+              <ActivityIndicator size="large" color={colors.primary} />
+            </View>
+          ) : platformError ? (
+            <Card style={styles.emptyCard}>
+              <SymbolView
+                name={{ ios: 'exclamationmark.triangle', android: 'warning', web: 'warning' }}
+                tintColor={colors.error}
+                size={48}
+              />
+              <Text style={[styles.emptyText, { color: colors.text }]}>
+                Failed to load shops
+              </Text>
+              <Text style={[styles.emptySubtext, { color: colors.textSecondary }]}>
+                {platformError}
+              </Text>
+              <View style={styles.retryButton}>
+                <Button
+                  title="Retry"
+                  onPress={loadPlatformShops}
+                  variant="outline"
+                />
+              </View>
+            </Card>
+          ) : platformShops.length === 0 ? (
+            <Card style={styles.emptyCard}>
+              <SymbolView
+                name={{ ios: 'building.2', android: 'business', web: 'business' }}
+                tintColor={colors.textSecondary}
+                size={48}
+              />
+              <Text style={[styles.emptyText, { color: colors.text }]}>
+                No shops on the platform
+              </Text>
+            </Card>
+          ) : (
+            platformShops.map((shop) => (
+              <View
+                key={shop.id}
+                style={[styles.shopCard, { backgroundColor: colors.card, borderColor: colors.border }]}
+              >
+                <View style={styles.shopCardHeader}>
+                  <SymbolView
+                    name={{ ios: 'building.2', android: 'business', web: 'business' }}
+                    tintColor={colors.primary}
+                    size={32}
+                  />
+                  <View
+                    style={[
+                      styles.shopRoleBadge,
+                      { backgroundColor: shop.status === 'SUSPENDED' ? colors.error : '#0F766E' },
+                    ]}
+                  >
+                    <Text style={[styles.shopRoleText, { color: '#FFFFFF' }]}>
+                      {shop.status ?? 'ACTIVE'}
+                    </Text>
+                  </View>
+                </View>
+                <Text style={[styles.shopName, { color: colors.text }]}>{shop.name}</Text>
+                <Text style={[styles.shopCurrency, { color: colors.textSecondary }]}>
+                  {shop.memberCount ?? 0} member{(shop.memberCount ?? 0) === 1 ? '' : 's'}
+                  {shop.currency ? ` • ${shop.currency}` : ''}
+                </Text>
+              </View>
+            ))
+          )
+        ) : shops.length === 0 ? (
           <Card style={styles.emptyCard}>
             <SymbolView
               name={{ ios: 'exclamationmark.triangle', android: 'warning', web: 'warning' }}
@@ -169,6 +266,14 @@ const styles = StyleSheet.create({
   emptySubtext: {
     fontSize: 14,
     textAlign: 'center',
+  },
+  stateContainer: {
+    paddingVertical: 48,
+    alignItems: 'center',
+  },
+  retryButton: {
+    marginTop: 16,
+    alignSelf: 'stretch',
   },
   shopCard: {
     borderRadius: 16,

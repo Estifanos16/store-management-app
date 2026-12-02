@@ -66,20 +66,41 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     try {
       const userData = await authApi.getCurrentUser();
       setUser(userData);
-      
-      // Extract shops from user memberships
-      if (userData.memberships && userData.memberships.length > 0) {
-        const userShops: Shop[] = userData.memberships.map((m: any) => ({
-          id: m.shopId,
-          name: m.shop?.name || 'Unknown Shop',
-          currency: m.shop?.currency || 'ETB',
-          role: m.role,
-        }));
-        setShops(userShops);
-        await SecureStore.setItemAsync(SHOPS_KEY, JSON.stringify(userShops));
-        
-        // Auto-select first shop if no current shop
-        if (!currentShop && userShops.length > 0) {
+
+      // Rebuild the shop list from the authenticated user's memberships.
+      // This is the authoritative source — persisted SecureStore values may
+      // belong to a previously logged-in account.
+      const userShops: Shop[] = (userData.memberships ?? []).map((m: any) => ({
+        id: m.shopId,
+        name: m.shop?.name || 'Unknown Shop',
+        currency: m.shop?.currency || 'ETB',
+        role: m.role,
+      }));
+      setShops(userShops);
+      await SecureStore.setItemAsync(SHOPS_KEY, JSON.stringify(userShops));
+
+      // Validate the persisted current shop against the fresh memberships.
+      // A shop selected under a different account must never survive a
+      // session change — the backend would (correctly) reject it with 403.
+      const savedRaw = await SecureStore.getItemAsync(SHOP_KEY);
+      let savedShop: Shop | null = null;
+      try {
+        savedShop = savedRaw ? JSON.parse(savedRaw) : null;
+      } catch {
+        savedShop = null;
+      }
+      const validShop = userShops.find((shop) => shop.id === savedShop?.id) ?? null;
+
+      if (validShop) {
+        // Normalize the persisted record (role/currency may have changed).
+        await setCurrentShop(validShop);
+      } else {
+        // Stale or absent selection: clear it, then fall back to the first
+        // membership shop. SUPERADMIN (and users with no memberships) end up
+        // with currentShop = null — never a fabricated shop role.
+        await SecureStore.deleteItemAsync(SHOP_KEY);
+        setCurrentShopState(null);
+        if (userShops.length > 0) {
           await setCurrentShop(userShops[0]);
         }
       }
