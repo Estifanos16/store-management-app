@@ -289,7 +289,7 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
       summary: 'Get current user profile',
       description: 'Returns the authenticated user and active shop memberships.',
       response: {
-        200: { type: 'object', properties: { id: { type: 'string' }, name: { type: 'string' }, email: { type: 'string' }, active: { type: 'boolean' }, memberships: { type: 'array' } } },
+        200: { type: 'object', properties: { id: { type: 'string' }, name: { type: 'string' }, email: { type: 'string' }, active: { type: 'boolean' }, mustChangePassword: { type: 'boolean' }, platformRole: { type: 'string' }, memberships: { type: 'array' } } },
         401: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
         404: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
       },
