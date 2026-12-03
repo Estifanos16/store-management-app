@@ -28,9 +28,17 @@ export function StatTile({ title, value, icon, trend, trendLabel, color = 'prima
             <SymbolView name={icon} tintColor={iconTintColor} size={28} />
           </View>
         )}
-        <Text style={[styles.title, { color: colors.textSecondary }]}>{title}</Text>
+        <Text style={[styles.title, { color: colors.textSecondary }]} numberOfLines={2}>
+          {title}
+        </Text>
       </View>
-      <Text style={[styles.value, { color: colors.text }]}>{value}</Text>
+      <Text
+        style={[styles.value, { color: colors.text }]}
+        numberOfLines={1}
+        adjustsFontSizeToFit
+        minimumFontScale={0.6}>
+        {value}
+      </Text>
       {trend && (
         <View style={styles.footer}>
           <SymbolView
@@ -48,6 +56,8 @@ export function StatTile({ title, value, icon, trend, trendLabel, color = 'prima
 
 const styles = StyleSheet.create({
   tile: {
+    flex: 1,
+    minWidth: 0,
     borderRadius: 16,
     padding: 18,
     borderWidth: 1,
@@ -71,6 +81,7 @@ const styles = StyleSheet.create({
     marginRight: 12,
   },
   title: {
+    flexShrink: 1,
     fontSize: 13,
     fontWeight: '500',
   },

@@ -13,7 +13,58 @@ const state = vi.hoisted(() => ({
   reportSales: [] as any[],
   membershipGroupByArgs: null as any,
   saleAggregateArgs: null as any,
+  memberCreates: [] as any[],
+  memberUpdates: [] as any[],
+  memberDeletes: [] as any[],
 }));
+
+// In-memory membership store for the SUPERADMIN member-management endpoints.
+const memberStore: any[] = [
+  {
+    id: 'mem-owner',
+    userId: 'user-owner',
+    shopId: 'shop-a',
+    role: 'OWNER',
+    active: true,
+    createdByUserId: 'user-admin',
+    createdAt: new Date('2026-01-01'),
+    user: { id: 'user-owner', name: 'Shop Owner', email: 'owner@shop.com', active: true, mustChangePassword: false, platformRole: null },
+    createdBy: { id: 'user-admin', name: 'Platform Admin', email: 'root@platform.com', platformRole: 'SUPERADMIN' },
+    shop: { id: 'shop-a', name: 'Shop A', status: 'ACTIVE' },
+  },
+  {
+    id: 'mem-seller',
+    userId: 'user-seller',
+    shopId: 'shop-a',
+    role: 'SELLER',
+    active: true,
+    createdByUserId: 'user-owner',
+    createdAt: new Date('2026-01-02'),
+    user: { id: 'user-seller', name: 'Shop Seller', email: 'seller@shop.com', active: true, mustChangePassword: false, platformRole: null },
+    createdBy: { id: 'user-owner', name: 'Shop Owner', email: 'owner@shop.com', platformRole: null },
+    shop: { id: 'shop-a', name: 'Shop A', status: 'ACTIVE' },
+  },
+];
+
+const findMembership = (where: any) => {
+  if (where?.userId_shopId) {
+    return memberStore.find(
+      (m) => m.userId === where.userId_shopId.userId && m.shopId === where.userId_shopId.shopId,
+    ) ?? null;
+  }
+  if (where?.id) return memberStore.find((m) => m.id === where.id) ?? null;
+  return null;
+};
+
+const memberWhereFilter = (where: any) =>
+  memberStore.filter((m) => {
+    if (where?.shopId && m.shopId !== where.shopId) return false;
+    if (where?.userId && m.userId !== where.userId) return false;
+    if (where?.role && m.role !== where.role) return false;
+    if (where?.active !== undefined && m.active !== where.active) return false;
+    if (where?.id?.not && m.id === where.id.not) return false;
+    return true;
+  });
 
 const superadminUser = {
   id: 'user-admin',
@@ -73,6 +124,9 @@ const tx = {
       ...(where.id === 'shop-a' ? shopA : shopB),
       ...data,
     })),
+    findUnique: vi.fn(async ({ where }: any) =>
+      where?.id === 'shop-a' ? { id: 'shop-a', status: 'ACTIVE' } : where?.id === 'shop-b' ? { id: 'shop-b', status: 'SUSPENDED' } : null,
+    ),
   },
   user: {
     create: vi.fn(async ({ data }: any) => {
@@ -97,7 +151,33 @@ const tx = {
     }),
   },
   userShopAccess: {
-    create: vi.fn(async () => ({})),
+    create: vi.fn(async ({ data }: any) => {
+      state.memberCreates.push(data);
+      const created = {
+        id: `mem-${memberStore.length + 1}`,
+        ...data,
+        createdAt: new Date(),
+        user: allUsers[data.userId]
+          ? { id: allUsers[data.userId].id, name: allUsers[data.userId].name, email: allUsers[data.userId].email, active: allUsers[data.userId].active, mustChangePassword: false, platformRole: allUsers[data.userId].platformRole ?? null }
+          : { id: data.userId, name: 'Unknown', email: '', active: true, mustChangePassword: false, platformRole: null },
+        createdBy: data.createdByUserId ? { id: data.createdByUserId, name: 'Actor', email: 'actor@x.com', platformRole: null } : null,
+      };
+      memberStore.push(created);
+      return created;
+    }),
+    update: vi.fn(async ({ where, data }: any) => {
+      state.memberUpdates.push({ where, data });
+      const m = memberStore.find((x) => x.id === where.id);
+      if (m) Object.assign(m, data);
+      return m;
+    }),
+    delete: vi.fn(async ({ where }: any) => {
+      state.memberDeletes.push(where);
+      const idx = memberStore.findIndex((x) => x.id === where.id);
+      if (idx >= 0) memberStore.splice(idx, 1);
+      return {};
+    }),
+    count: vi.fn(async ({ where }: any = {}) => memberWhereFilter(where ?? {}).length),
   },
   refreshToken: {
     create: vi.fn(async () => ({})),
@@ -147,9 +227,52 @@ vi.mock('../src/lib/prisma.js', () => ({
       }),
     },
     userShopAccess: {
-      findMany: vi.fn(async () => [
-        { shopId: 'shop-a', role: 'OWNER', active: true, shop: shopA },
-      ]),
+      findMany: vi.fn(async ({ where }: any = {}) =>
+        memberWhereFilter(where ?? {}).map((m) => ({
+          ...m,
+          user: m.user,
+          createdBy: m.createdBy ?? null,
+        })),
+      ),
+      findUnique: vi.fn(async ({ where }: any) => findMembership(where)),
+      findFirst: vi.fn(async ({ where }: any = {}) => {
+        const candidates = memberWhereFilter(where ?? {});
+        // findFirst in routes passes { id, shopId } — replicate that filter.
+        return (
+          candidates.find((m) => {
+            if (where?.id && m.id !== where.id) return false;
+            if (where?.shopId && m.shopId !== where.shopId) return false;
+            return true;
+          }) ?? null
+        );
+      }),
+      create: vi.fn(async ({ data }: any) => {
+        state.memberCreates.push(data);
+        const created = {
+          id: `mem-${memberStore.length + 1}`,
+          ...data,
+          createdAt: new Date(),
+          user: allUsers[data.userId]
+            ? { id: allUsers[data.userId].id, name: allUsers[data.userId].name, email: allUsers[data.userId].email, active: allUsers[data.userId].active, mustChangePassword: false, platformRole: allUsers[data.userId].platformRole ?? null }
+            : { id: data.userId, name: 'Unknown', email: '', active: true, mustChangePassword: false, platformRole: null },
+          createdBy: data.createdByUserId ? { id: data.createdByUserId, name: 'Actor', email: 'actor@x.com', platformRole: null } : null,
+        };
+        memberStore.push(created);
+        return created;
+      }),
+      update: vi.fn(async ({ where, data }: any) => {
+        state.memberUpdates.push({ where, data });
+        const m = memberStore.find((x) => x.id === where.id);
+        if (m) Object.assign(m, data);
+        return m;
+      }),
+      delete: vi.fn(async ({ where }: any) => {
+        state.memberDeletes.push(where);
+        const idx = memberStore.findIndex((x) => x.id === where.id);
+        if (idx >= 0) memberStore.splice(idx, 1);
+        return {};
+      }),
+      count: vi.fn(async ({ where }: any = {}) => memberWhereFilter(where ?? {}).length),
       groupBy: vi.fn(async (args: any) => {
         state.membershipGroupByArgs = args;
         return [
@@ -681,6 +804,174 @@ describe('SUPERADMIN platform access', () => {
     } finally {
       state.auditShouldFail = false;
       sellerUser.active = true;
+    }
+  });
+
+  it('lists shop members with roles, status, and added-by info', async () => {
+    const response = await app.inject({
+      method: 'GET',
+      url: '/api/admin/shops/shop-a/members',
+      headers: headers(adminToken),
+    });
+
+    expect(response.statusCode).toBe(200);
+    const body = response.json();
+    expect(body.shop.id).toBe('shop-a');
+    expect(body.members.length).toBeGreaterThanOrEqual(2);
+    const owner = body.members.find((m: any) => m.role === 'OWNER');
+    expect(owner.addedBy.platformRole).toBe('SUPERADMIN');
+    expect(JSON.stringify(body)).not.toContain('passwordHash');
+  });
+
+  it('lets a superadmin add an OWNER and a SELLER membership', async () => {
+    state.memberCreates.length = 0;
+    state.auditCreates.length = 0;
+
+    const outsider: any = {
+      id: 'user-new',
+      name: 'New Owner',
+      email: 'newowner@shop.com',
+      active: true,
+      mustChangePassword: false,
+      platformRole: null,
+      memberships: [],
+    };
+    allUsers['user-new'] = outsider;
+
+    const asOwner = await app.inject({
+      method: 'POST',
+      url: '/api/admin/shops/shop-a/members',
+      headers: headers(adminToken),
+      payload: { userId: 'user-new', role: 'OWNER' },
+    });
+    expect(asOwner.statusCode).toBe(201);
+    expect(asOwner.json().member.role).toBe('OWNER');
+    expect(state.memberCreates[0].createdByUserId).toBe('user-admin');
+    expect(state.auditCreates.some((a) => a.action === 'member.added')).toBe(true);
+
+    const unknown = await app.inject({
+      method: 'POST',
+      url: '/api/admin/shops/shop-a/members',
+      headers: headers(adminToken),
+      payload: { userId: 'user-does-not-exist', role: 'SELLER' },
+    });
+    expect(unknown.statusCode).toBe(404);
+    delete allUsers['user-new'];
+    // Remove the membership created above so later tests see the original store.
+    const addedIdx = memberStore.findIndex((m) => m.userId === 'user-new');
+    if (addedIdx >= 0) memberStore.splice(addedIdx, 1);
+  });
+
+  it('rejects duplicate memberships and invalid roles', async () => {
+    const duplicate = await app.inject({
+      method: 'POST',
+      url: '/api/admin/shops/shop-a/members',
+      headers: headers(adminToken),
+      payload: { userId: 'user-seller', role: 'SELLER' },
+    });
+    expect(duplicate.statusCode).toBe(409);
+
+    const badRole = await app.inject({
+      method: 'POST',
+      url: '/api/admin/shops/shop-a/members',
+      headers: headers(adminToken),
+      payload: { userId: 'user-seller', role: 'SUPERADMIN' },
+    });
+    expect(badRole.statusCode).toBe(400);
+  });
+
+  it('lets a superadmin change a member role and records it in audit', async () => {
+    state.memberUpdates.length = 0;
+    state.auditCreates.length = 0;
+
+    const response = await app.inject({
+      method: 'PATCH',
+      url: '/api/admin/shops/shop-a/members/mem-seller',
+      headers: headers(adminToken),
+      payload: { role: 'OWNER' },
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json().member.role).toBe('OWNER');
+    expect(state.auditCreates.some((a) => a.action === 'member.role.update')).toBe(true);
+    // restore fixture
+    const m = memberStore.find((x) => x.id === 'mem-seller');
+    if (m) m.role = 'SELLER';
+  });
+
+  it('blocks removing the last active owner of an active shop', async () => {
+    // Temporarily make mem-owner the only active owner.
+    const seller = memberStore.find((x) => x.id === 'mem-seller');
+    const originalRole = seller?.role;
+    if (seller) seller.role = 'SELLER';
+
+    const demote = await app.inject({
+      method: 'PATCH',
+      url: '/api/admin/shops/shop-a/members/mem-owner',
+      headers: headers(adminToken),
+      payload: { role: 'SELLER' },
+    });
+    expect(demote.statusCode).toBe(400);
+
+    const remove = await app.inject({
+      method: 'DELETE',
+      url: '/api/admin/shops/shop-a/members/mem-owner',
+      headers: headers(adminToken),
+      payload: {},
+    });
+    expect(remove.statusCode).toBe(400);
+    expect(memberStore.some((m) => m.id === 'mem-owner')).toBe(true);
+
+    if (seller) seller.role = originalRole;
+  });
+
+  it('lets a superadmin remove a seller membership without deleting the user', async () => {
+    state.memberDeletes.length = 0;
+    state.auditCreates.length = 0;
+
+    const response = await app.inject({
+      method: 'DELETE',
+      url: '/api/admin/shops/shop-a/members/mem-seller',
+      headers: headers(adminToken),
+      payload: {},
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json().removed).toBe(true);
+    expect(state.memberDeletes[0].id).toBe('mem-seller');
+    expect(state.auditCreates.some((a) => a.action === 'member.removed')).toBe(true);
+    expect(allUsers['user-seller']).toBeTruthy(); // account preserved
+
+    // restore fixture for other tests
+    memberStore.push({
+      id: 'mem-seller',
+      userId: 'user-seller',
+      shopId: 'shop-a',
+      role: 'SELLER',
+      active: true,
+      createdByUserId: 'user-owner',
+      createdAt: new Date('2026-01-02'),
+      user: { id: 'user-seller', name: 'Shop Seller', email: 'seller@shop.com', active: true, mustChangePassword: false, platformRole: null },
+      createdBy: { id: 'user-owner', name: 'Shop Owner', email: 'owner@shop.com', platformRole: null },
+      shop: { id: 'shop-a', name: 'Shop A', status: 'ACTIVE' },
+    });
+  });
+
+  it('denies non-superadmin users access to member management', async () => {
+    const endpoints: Array<[string, string, any?]> = [
+      ['GET', '/api/admin/shops/shop-a/members'],
+      ['POST', '/api/admin/shops/shop-a/members', { userId: 'user-seller', role: 'SELLER' }],
+      ['PATCH', '/api/admin/shops/shop-a/members/mem-seller', { active: false }],
+      ['DELETE', '/api/admin/shops/shop-a/members/mem-seller', {}],
+    ];
+    for (const [method, url, payload] of endpoints) {
+      const response = await app.inject({
+        method: method as any,
+        url,
+        headers: headers(ownerToken),
+        payload,
+      });
+      expect(response.statusCode, `${method} ${url}`).toBe(403);
     }
   });
 });

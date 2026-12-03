@@ -52,6 +52,20 @@ export interface AdminUser {
   createdAt: string;
 }
 
+export interface AdminMember {
+  membershipId: string;
+  userId: string;
+  name: string;
+  email: string;
+  userActive: boolean;
+  mustChangePassword: boolean;
+  platformRole?: 'SUPERADMIN' | null;
+  role: 'OWNER' | 'SELLER';
+  membershipActive: boolean;
+  createdAt: string;
+  addedBy?: { id: string; name: string; email: string; platformRole?: string | null } | null;
+}
+
 export interface AdminAuditLog {
   id: string;
   actorUserId?: string | null;
@@ -147,5 +161,47 @@ export const adminApi = {
     );
     if (!response.ok) await parseError(response, 'Failed to load audit logs');
     return await response.json();
+  },
+
+  async getMembers(shopId: string): Promise<{ shop: { id: string; name: string; status: string }; members: AdminMember[] }> {
+    const response = await fetch(`${API_BASE_URL}/api/admin/shops/${shopId}/members`, {
+      headers: await getAuthHeaders(),
+    });
+    if (!response.ok) await parseError(response, 'Failed to load members');
+    return await response.json();
+  },
+
+  async addMember(shopId: string, userId: string, role: 'OWNER' | 'SELLER'): Promise<AdminMember> {
+    const response = await fetch(`${API_BASE_URL}/api/admin/shops/${shopId}/members`, {
+      method: 'POST',
+      headers: await getAuthHeaders(),
+      body: JSON.stringify({ userId, role }),
+    });
+    if (!response.ok) await parseError(response, 'Failed to add member');
+    const data = await response.json();
+    return data.member;
+  },
+
+  async updateMember(
+    shopId: string,
+    membershipId: string,
+    payload: { role?: 'OWNER' | 'SELLER'; active?: boolean },
+  ): Promise<AdminMember> {
+    const response = await fetch(`${API_BASE_URL}/api/admin/shops/${shopId}/members/${membershipId}`, {
+      method: 'PATCH',
+      headers: await getAuthHeaders(),
+      body: JSON.stringify(payload),
+    });
+    if (!response.ok) await parseError(response, 'Failed to update member');
+    const data = await response.json();
+    return data.member;
+  },
+
+  async removeMember(shopId: string, membershipId: string): Promise<void> {
+    const response = await fetch(`${API_BASE_URL}/api/admin/shops/${shopId}/members/${membershipId}`, {
+      method: 'DELETE',
+      headers: await getAuthHeaders(),
+    });
+    if (!response.ok) await parseError(response, 'Failed to remove member');
   },
 };

@@ -3,6 +3,34 @@ import { z } from 'zod';
 import * as argon2 from 'argon2';
 import prisma from '../../lib/prisma.js';
 
+const logMemberAudit = (tx: any, data: {
+  actor: any;
+  action: string;
+  shopId: string;
+  shopName?: string | null;
+  memberUserId: string;
+  memberName?: string | null;
+  memberEmail?: string | null;
+  extra?: Record<string, unknown>;
+}) =>
+  tx.auditLog.create({
+    data: {
+      actorUserId: data.actor?.id ?? null,
+      actorEmail: data.actor?.email ?? null,
+      action: data.action,
+      resource: `shop:${data.shopId}`,
+      metadata: {
+        shopId: data.shopId,
+        shopName: data.shopName ?? null,
+        memberUserId: data.memberUserId,
+        memberName: data.memberName ?? null,
+        memberEmail: data.memberEmail ?? null,
+        actorName: data.actor?.name ?? null,
+        ...data.extra,
+      } as any,
+    },
+  });
+
 const shopIdParam = z.object({ shopId: z.string().min(1) });
 const memberParams = z.object({ shopId: z.string().min(1), userId: z.string().min(1) });
 
@@ -16,6 +44,14 @@ const updateMemberSchema = z.object({
   name: z.string().min(2).optional(),
   email: z.string().email().optional(),
   active: z.boolean().optional(),
+});
+
+const addMemberSchema = z.object({
+  userId: z.string().min(1),
+});
+
+const memberCandidateQuery = z.object({
+  q: z.string().min(1),
 });
 
 // Seller accounts are always created with the SELLER role and
@@ -56,12 +92,14 @@ const teamRoutes: FastifyPluginAsync = async (fastify) => {
             createdAt: true,
           },
         },
+        createdBy: { select: { id: true, name: true, email: true, platformRole: true } },
       },
       orderBy: { createdAt: 'asc' },
     });
 
     reply.send({
       members: memberships.map((membership: any) => ({
+        membershipId: membership.id,
         userId: membership.user.id,
         name: membership.user.name,
         email: membership.user.email,
@@ -70,6 +108,14 @@ const teamRoutes: FastifyPluginAsync = async (fastify) => {
         userActive: membership.user.active,
         mustChangePassword: Boolean(membership.user.mustChangePassword),
         createdAt: membership.createdAt,
+        addedBy: membership.createdBy
+          ? {
+              id: membership.createdBy.id,
+              name: membership.createdBy.name,
+              email: membership.createdBy.email,
+              platformRole: membership.createdBy.platformRole ?? null,
+            }
+          : null,
       })),
     });
   });
@@ -241,6 +287,209 @@ const teamRoutes: FastifyPluginAsync = async (fastify) => {
         userActive: updated?.user.active,
       },
     });
+  });
+
+  // Search registered users the owner can add as SELLER members. Returns
+  // minimal fields only — never password hashes or tokens.
+  fastify.get('/shops/:shopId/member-candidates', {
+    schema: {
+      tags: ['Team'],
+      summary: 'Search users eligible to join the shop',
+      description: 'Owner-only. Searches registered users by name or email and flags existing memberships in this shop. SUPERADMIN platform accounts are excluded.',
+      params: {
+        type: 'object',
+        required: ['shopId'],
+        properties: { shopId: { type: 'string' } },
+      },
+      querystring: {
+        type: 'object',
+        required: ['q'],
+        properties: { q: { type: 'string', minLength: 1 } },
+      },
+      response: {
+        200: { type: 'object', properties: { candidates: { type: 'array' } } },
+        400: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
+        401: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
+        403: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
+      },
+    },
+  }, async (request, reply) => {
+    const params = shopIdParam.parse(request.params);
+    const query = memberCandidateQuery.parse(request.query);
+    await fastify.requireShopRole(params.shopId, ['OWNER'])(request, reply);
+
+    const users = await prisma.user.findMany({
+      where: {
+        platformRole: { not: 'SUPERADMIN' },
+        OR: [
+          { name: { contains: query.q, mode: 'insensitive' } },
+          { email: { contains: query.q, mode: 'insensitive' } },
+        ],
+      },
+      include: {
+        memberships: {
+          where: { shopId: params.shopId },
+          select: { role: true, active: true },
+        },
+      },
+      orderBy: { name: 'asc' },
+      take: 20,
+    });
+
+    reply.send({
+      candidates: users.map((user: any) => ({
+        id: user.id,
+        name: user.name,
+        email: user.email,
+        active: user.active,
+        existingMembership: user.memberships[0]
+          ? { role: user.memberships[0].role, active: user.memberships[0].active }
+          : null,
+      })),
+    });
+  });
+
+  // Add an existing registered user as a SELLER member of the owner's shop.
+  // Owners can never create OWNER memberships or add SUPERADMIN accounts.
+  fastify.post('/shops/:shopId/members', {
+    schema: {
+      tags: ['Team'],
+      summary: 'Add an existing user as a seller',
+      description: 'Creates a SELLER membership for an existing user in the owner\'s shop. Owner-only; duplicate memberships are rejected.',
+      params: {
+        type: 'object',
+        required: ['shopId'],
+        properties: { shopId: { type: 'string' } },
+      },
+      body: {
+        type: 'object',
+        required: ['userId'],
+        properties: { userId: { type: 'string' } },
+      },
+      response: {
+        201: { type: 'object', properties: { member: { type: 'object', additionalProperties: true } } },
+        400: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
+        401: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
+        403: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
+        404: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
+        409: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
+      },
+    },
+  }, async (request, reply) => {
+    const params = shopIdParam.parse(request.params);
+    await fastify.requireShopRole(params.shopId, ['OWNER'])(request, reply);
+    const payload = addMemberSchema.parse(request.body);
+    const actor = (request as any).user;
+
+    const shop = await prisma.shop.findUnique({ where: { id: params.shopId } });
+    if (!shop) {
+      reply.code(404).send({ error: 'Not Found', message: 'Shop not found.' });
+      return;
+    }
+
+    const user = await prisma.user.findUnique({ where: { id: payload.userId } });
+    if (!user) {
+      reply.code(404).send({ error: 'Not Found', message: 'User not found.' });
+      return;
+    }
+    if (user.platformRole === 'SUPERADMIN') {
+      reply.code(403).send({ error: 'Forbidden', message: 'Superadmin accounts cannot be added as shop members.' });
+      return;
+    }
+    if (!user.active) {
+      reply.code(400).send({ error: 'Bad Request', message: 'This user account is deactivated.' });
+      return;
+    }
+
+    const existing = await prisma.userShopAccess.findUnique({
+      where: { userId_shopId: { userId: user.id, shopId: params.shopId } },
+    });
+    if (existing) {
+      reply.code(409).send({ error: 'Conflict', message: `${user.name} already has a membership in this shop.` });
+      return;
+    }
+
+    const member = await prisma.$transaction(async (tx: any) => {
+      const created = await tx.userShopAccess.create({
+        data: { userId: user.id, shopId: params.shopId, role: 'SELLER', createdByUserId: actor?.id ?? null },
+      });
+      await logMemberAudit(tx, {
+        actor,
+        action: 'member.added',
+        shopId: params.shopId,
+        shopName: shop.name,
+        memberUserId: user.id,
+        memberName: user.name,
+        memberEmail: user.email,
+        extra: { toRole: 'SELLER' },
+      });
+      return created;
+    });
+
+    reply.code(201).send({
+      member: {
+        membershipId: member.id,
+        userId: user.id,
+        name: user.name,
+        email: user.email,
+        role: 'SELLER',
+        membershipActive: member.active,
+        userActive: user.active,
+      },
+    });
+  });
+
+  // Remove a SELLER membership. The user account and all historical records
+  // are preserved; only the shop membership row is deleted. Owners cannot
+  // remove owners or themselves through this endpoint.
+  fastify.delete('/shops/:shopId/team/:userId', {
+    schema: {
+      tags: ['Team'],
+      summary: 'Remove a seller from the shop',
+      description: 'Deletes the SELLER membership without deleting the user account or historical data. Owner-only.',
+      params: {
+        type: 'object',
+        required: ['shopId', 'userId'],
+        properties: { shopId: { type: 'string' }, userId: { type: 'string' } },
+      },
+      response: {
+        200: { type: 'object', properties: { removed: { type: 'boolean' } } },
+        400: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
+        401: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
+        403: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
+        404: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
+      },
+    },
+  }, async (request, reply) => {
+    const params = memberParams.parse(request.params);
+    await fastify.requireShopRole(params.shopId, ['OWNER'])(request, reply);
+    const actor = (request as any).user;
+
+    const membership = await prisma.userShopAccess.findUnique({
+      where: { userId_shopId: { userId: params.userId, shopId: params.shopId } },
+      include: { user: { select: { id: true, name: true, email: true } }, shop: { select: { id: true, name: true } } },
+    });
+
+    if (!membership || membership.role !== 'SELLER') {
+      reply.code(404).send({ error: 'Not Found', message: 'Seller member not found in this shop.' });
+      return;
+    }
+
+    await prisma.$transaction(async (tx: any) => {
+      await tx.userShopAccess.delete({ where: { id: membership.id } });
+      await logMemberAudit(tx, {
+        actor,
+        action: 'member.removed',
+        shopId: params.shopId,
+        shopName: membership.shop?.name,
+        memberUserId: membership.user.id,
+        memberName: membership.user.name,
+        memberEmail: membership.user.email,
+        extra: { fromRole: 'SELLER' },
+      });
+    });
+
+    reply.send({ removed: true });
   });
 };
 

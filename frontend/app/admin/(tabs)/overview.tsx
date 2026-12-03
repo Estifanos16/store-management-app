@@ -7,8 +7,16 @@ import {
   ActivityIndicator,
   RefreshControl,
 } from 'react-native';
-import { adminApi, AdminStats } from '@/src/services/api/adminApi';
+import { adminApi, AdminStats, AdminAuditLog } from '@/src/services/api/adminApi';
 import { shopsApi, ShopSummary } from '@/src/services/api/shopsApi';
+import { useRouter } from 'expo-router';
+import {
+  describeAuditAction,
+  describeAuditDetail,
+  describeAuditResource,
+  auditActionTone,
+  formatAuditTimestampShort,
+} from '@/src/utils/auditLog';
 import Colors from '@/constants/Colors';
 import { useColorScheme } from '@/components/useColorScheme';
 import { Card, StatTile } from '@/src/components/common';
@@ -24,9 +32,11 @@ const ITEM_STATUS_LABELS: Record<string, string> = {
 export default function AdminOverviewScreen() {
   const colorScheme = useColorScheme();
   const colors = Colors[colorScheme];
+  const router = useRouter();
 
   const [stats, setStats] = useState<AdminStats | null>(null);
   const [shops, setShops] = useState<ShopSummary[]>([]);
+  const [activities, setActivities] = useState<AdminAuditLog[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -34,12 +44,14 @@ export default function AdminOverviewScreen() {
   const loadStats = useCallback(async () => {
     try {
       setError(null);
-      const [data, shopList] = await Promise.all([
+      const [data, shopList, auditData] = await Promise.all([
         adminApi.getStats(),
         shopsApi.getShops(),
+        adminApi.getAuditLogs({ page: 1, pageSize: 5 }),
       ]);
       setStats(data);
       setShops(shopList);
+      setActivities(auditData.logs);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load stats');
     } finally {
@@ -110,26 +122,46 @@ export default function AdminOverviewScreen() {
 
             <Text style={[styles.sectionTitle, { color: colors.text }]}>Shops & Users</Text>
             <View style={styles.cardsContainer}>
-              <StatTile title="Total Shops" value={stats.shops} icon={{ ios: 'building.2', android: 'business', web: 'business' }} color="primary" />
-              <StatTile title="Total Users" value={stats.users} icon={{ ios: 'person.2', android: 'group', web: 'group' }} color="primary" />
+              <View style={styles.tileWrapper}>
+                <StatTile title="Total Shops" value={stats.shops} icon={{ ios: 'building.2', android: 'business', web: 'business' }} color="primary" />
+              </View>
+              <View style={styles.tileWrapper}>
+                <StatTile title="Total Users" value={stats.users} icon={{ ios: 'person.2', android: 'group', web: 'group' }} color="primary" />
+              </View>
             </View>
             <View style={styles.cardsContainer}>
-              <StatTile title="Active Shops" value={activeShops} icon={{ ios: 'checkmark.circle', android: 'check_circle', web: 'check_circle' }} color="success" />
-              <StatTile title="Suspended Shops" value={suspendedShops} icon={{ ios: 'pause.circle', android: 'pause_circle', web: 'pause_circle' }} color={suspendedShops > 0 ? 'error' : 'primary'} />
+              <View style={styles.tileWrapper}>
+                <StatTile title="Active Shops" value={activeShops} icon={{ ios: 'checkmark.circle', android: 'check_circle', web: 'check_circle' }} color="success" />
+              </View>
+              <View style={styles.tileWrapper}>
+                <StatTile title="Suspended Shops" value={suspendedShops} icon={{ ios: 'pause.circle', android: 'pause_circle', web: 'pause_circle' }} color={suspendedShops > 0 ? 'error' : 'primary'} />
+              </View>
             </View>
             <View style={styles.cardsContainer}>
-              <StatTile title="Owner Memberships" value={stats.memberships?.OWNER ?? 0} icon={{ ios: 'person.badge.shield.checkmark', android: 'admin_panel_settings', web: 'admin_panel_settings' }} color="success" />
-              <StatTile title="Seller Memberships" value={stats.memberships?.SELLER ?? 0} icon={{ ios: 'person', android: 'person', web: 'person' }} color="primary" />
+              <View style={styles.tileWrapper}>
+                <StatTile title="Owner Memberships" value={stats.memberships?.OWNER ?? 0} icon={{ ios: 'person.badge.shield.checkmark', android: 'admin_panel_settings', web: 'admin_panel_settings' }} color="success" />
+              </View>
+              <View style={styles.tileWrapper}>
+                <StatTile title="Seller Memberships" value={stats.memberships?.SELLER ?? 0} icon={{ ios: 'person', android: 'person', web: 'person' }} color="primary" />
+              </View>
             </View>
 
             <Text style={[styles.sectionTitle, { color: colors.text }]}>Sales & Revenue (net of returns)</Text>
             <View style={styles.cardsContainer}>
-              <StatTile title="Completed Sales" value={stats.completedSales} icon={{ ios: 'cart', android: 'shopping_cart', web: 'shopping_cart' }} color="primary" />
-              <StatTile title="Net Revenue" value={formatCurrency(stats.totalRevenue)} icon={{ ios: 'dollarsign.circle', android: 'attach_money', web: 'attach_money' }} color="success" />
+              <View style={styles.tileWrapper}>
+                <StatTile title="Completed Sales" value={stats.completedSales} icon={{ ios: 'cart', android: 'shopping_cart', web: 'shopping_cart' }} color="primary" />
+              </View>
+              <View style={styles.tileWrapper}>
+                <StatTile title="Net Revenue" value={formatCurrency(stats.totalRevenue)} icon={{ ios: 'dollarsign.circle', android: 'attach_money', web: 'attach_money' }} color="success" />
+              </View>
             </View>
             <View style={styles.cardsContainer}>
-              <StatTile title="Net Profit" value={formatCurrency(stats.totalProfit)} icon={{ ios: 'chart.line.uptrend.xyaxis', android: 'assessment', web: 'assessment' }} color="success" />
-              <StatTile title="Total Expenses" value={formatCurrency(stats.totalExpenses)} icon={{ ios: 'banknote', android: 'payments', web: 'payments' }} color="warning" />
+              <View style={styles.tileWrapper}>
+                <StatTile title="Net Profit" value={formatCurrency(stats.totalProfit)} icon={{ ios: 'chart.line.uptrend.xyaxis', android: 'assessment', web: 'assessment' }} color="success" />
+              </View>
+              <View style={styles.tileWrapper}>
+                <StatTile title="Total Expenses" value={formatCurrency(stats.totalExpenses)} icon={{ ios: 'banknote', android: 'payments', web: 'payments' }} color="warning" />
+              </View>
             </View>
 
             {stats.returnedCount > 0 && (
@@ -169,6 +201,53 @@ export default function AdminOverviewScreen() {
                 </Card>
               </>
             )}
+
+            <View style={styles.activityHeader}>
+              <Text style={[styles.sectionTitle, { color: colors.text, marginBottom: 0 }]}>Recent Activities</Text>
+              <Text style={[styles.viewAllText, { color: colors.primary }]} onPress={() => router.push('/admin/audit')}>
+                View all
+              </Text>
+            </View>
+            {activities.length === 0 ? (
+              <Card style={styles.card}>
+                <Text style={[styles.rowLabel, { color: colors.textSecondary }]}>No recent activity</Text>
+              </Card>
+            ) : (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.activityScroll}
+                style={styles.activityScrollView}>
+                {activities.map((log) => {
+                  const tone = auditActionTone(log);
+                  const toneColors = {
+                    success: { bg: colors.successBg, fg: colors.successText },
+                    warning: { bg: colors.warningBg, fg: colors.warningText },
+                    error: { bg: colors.errorBg, fg: colors.errorText },
+                    primary: { bg: colors.primary + '20', fg: colors.primary },
+                  }[tone];
+                  const detail = describeAuditDetail(log);
+                  const resource = describeAuditResource(log.resource);
+                  return (
+                    <Card key={log.id} style={styles.activityCard}>
+                      <View style={[styles.activityChip, { backgroundColor: toneColors.bg }]}>
+                        <Text style={[styles.activityChipText, { color: toneColors.fg }]} numberOfLines={2}>
+                          {describeAuditAction(log)}
+                        </Text>
+                      </View>
+                      <Text style={[styles.activityMeta, { color: colors.textSecondary }]} numberOfLines={2}>
+                        {log.actorEmail ?? 'system'}
+                        {resource ? `  •  ${resource}` : ''}
+                        {detail ? `\n${detail}` : ''}
+                      </Text>
+                      <Text style={[styles.activityTime, { color: colors.textSecondary }]}>
+                        {formatAuditTimestampShort(log.createdAt)}
+                      </Text>
+                    </Card>
+                  );
+                })}
+              </ScrollView>
+            )}
           </>
         )}
       </ScrollView>
@@ -192,9 +271,25 @@ const styles = StyleSheet.create({
   warningBody: { fontSize: 13 },
   sectionTitle: { fontSize: 18, fontWeight: '700', marginBottom: 12, marginTop: 8, letterSpacing: -0.3 },
   cardsContainer: { flexDirection: 'row', gap: 12, marginBottom: 12 },
+  tileWrapper: { flex: 1 },
   card: { padding: 16, marginBottom: 16 },
   cardTitle: { fontSize: 16, fontWeight: '700', marginBottom: 8 },
   row: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 6 },
   rowLabel: { fontSize: 14 },
   rowValue: { fontSize: 14, fontWeight: '600' },
+  activityHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 12,
+    marginTop: 8,
+  },
+  viewAllText: { fontSize: 14, fontWeight: '600' },
+  activityScrollView: { marginHorizontal: -20 },
+  activityScroll: { paddingHorizontal: 20, gap: 10 },
+  activityCard: { width: 260, padding: 14, marginBottom: 0 },
+  activityChip: { borderRadius: 10, paddingHorizontal: 10, paddingVertical: 4, alignSelf: 'flex-start', marginBottom: 10 },
+  activityChipText: { fontSize: 13, fontWeight: '700' },
+  activityMeta: { fontSize: 12, marginBottom: 8 },
+  activityTime: { fontSize: 11 },
 });

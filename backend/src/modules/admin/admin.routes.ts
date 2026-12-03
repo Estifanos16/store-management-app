@@ -20,6 +20,18 @@ const userStatusSchema = z.object({
   active: z.boolean(),
 });
 
+const addMemberSchema = z.object({
+  userId: z.string().min(1),
+  role: z.enum(['OWNER', 'SELLER']),
+});
+
+const updateMemberSchema = z.object({
+  role: z.enum(['OWNER', 'SELLER']).optional(),
+  active: z.boolean().optional(),
+});
+
+const membershipParams = z.object({ shopId: z.string().min(1), membershipId: z.string().min(1) });
+
 const usersQuery = paginationQuery.extend({
   role: z.enum(['OWNER', 'SELLER', 'SUPERADMIN']).optional(),
 });
@@ -358,6 +370,315 @@ const adminRoutes: FastifyPluginAsync = async (fastify) => {
     ]);
 
     reply.send({ logs, total, page: query.page, pageSize: query.pageSize });
+  });
+
+  const serializeMember = (membership: any) => ({
+    membershipId: membership.id,
+    userId: membership.user.id,
+    name: membership.user.name,
+    email: membership.user.email,
+    userActive: membership.user.active,
+    mustChangePassword: Boolean(membership.user.mustChangePassword),
+    platformRole: membership.user.platformRole ?? null,
+    role: membership.role,
+    membershipActive: membership.active,
+    createdAt: membership.createdAt,
+    addedBy: membership.createdBy
+      ? {
+          id: membership.createdBy.id,
+          name: membership.createdBy.name,
+          email: membership.createdBy.email,
+          platformRole: membership.createdBy.platformRole ?? null,
+        }
+      : null,
+  });
+
+  const memberInclude = {
+    user: {
+      select: {
+        id: true,
+        name: true,
+        email: true,
+        active: true,
+        mustChangePassword: true,
+        platformRole: true,
+      },
+    },
+    createdBy: { select: { id: true, name: true, email: true, platformRole: true } },
+  } as const;
+
+  // Guards against leaving an ACTIVE shop without an active OWNER through
+  // role changes, deactivation, or removal.
+  const assertNotLastActiveOwner = async (tx: any, shopId: string, membership: any, nextRole?: string, nextActive?: boolean) => {
+    const removesOwnership =
+      (nextRole !== undefined && nextRole !== 'OWNER') ||
+      (nextActive !== undefined && !nextActive) ||
+      nextRole === undefined && nextActive === undefined;
+    if (!removesOwnership) return;
+    if (!(membership.role === 'OWNER' && membership.active)) return;
+
+    const shop = await tx.shop.findUnique({ where: { id: shopId }, select: { status: true } });
+    if (shop?.status !== 'ACTIVE') return;
+
+    const otherOwners = await tx.userShopAccess.count({
+      where: { shopId, role: 'OWNER', active: true, id: { not: membership.id } },
+    });
+    if (otherOwners === 0) {
+      const err: any = new Error('This shop must keep at least one active owner.');
+      err.statusCode = 400;
+      throw err;
+    }
+  };
+
+  fastify.get('/admin/shops/:shopId/members', {
+    schema: {
+      tags: ['Admin'],
+      summary: 'List shop members (SUPERADMIN)',
+      description: 'Returns all memberships for a shop including user status, role, and who created each membership. Requires SUPERADMIN.',
+      params: { type: 'object', required: ['shopId'], properties: { shopId: { type: 'string' } } },
+      response: { 200: { type: 'object', additionalProperties: true }, ...errorResponses },
+    },
+  }, async (request, reply) => {
+    const params = shopIdParam.parse(request.params);
+    const shop = await prisma.shop.findUnique({ where: { id: params.shopId }, select: { id: true, name: true, status: true } });
+    if (!shop) {
+      reply.code(404).send({ error: 'Not Found', message: 'Shop not found.' });
+      return;
+    }
+
+    const memberships = await prisma.userShopAccess.findMany({
+      where: { shopId: params.shopId },
+      include: memberInclude,
+      orderBy: { createdAt: 'asc' },
+    });
+
+    reply.send({ shop, members: memberships.map(serializeMember) });
+  });
+
+  fastify.post('/admin/shops/:shopId/members', {
+    schema: {
+      tags: ['Admin'],
+      summary: 'Add a member to a shop (SUPERADMIN)',
+      description: 'Creates an OWNER or SELLER membership for an existing user. Duplicate memberships are rejected. Requires SUPERADMIN.',
+      params: { type: 'object', required: ['shopId'], properties: { shopId: { type: 'string' } } },
+      body: {
+        type: 'object',
+        required: ['userId', 'role'],
+        properties: { userId: { type: 'string' }, role: { type: 'string', enum: ['OWNER', 'SELLER'] } },
+      },
+      response: { 201: { type: 'object', additionalProperties: true }, ...errorResponses, 409: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } } },
+    },
+  }, async (request, reply) => {
+    const params = shopIdParam.parse(request.params);
+    const body = addMemberSchema.parse(request.body);
+    const actor = (request as any).user;
+
+    const shop = await prisma.shop.findUnique({ where: { id: params.shopId } });
+    if (!shop) {
+      reply.code(404).send({ error: 'Not Found', message: 'Shop not found.' });
+      return;
+    }
+
+    const user = await prisma.user.findUnique({ where: { id: body.userId } });
+    if (!user) {
+      reply.code(404).send({ error: 'Not Found', message: 'User not found.' });
+      return;
+    }
+    if (user.platformRole === 'SUPERADMIN') {
+      reply.code(403).send({ error: 'Forbidden', message: 'Superadmin accounts cannot be added as shop members.' });
+      return;
+    }
+
+    const existing = await prisma.userShopAccess.findUnique({
+      where: { userId_shopId: { userId: user.id, shopId: params.shopId } },
+    });
+    if (existing) {
+      reply.code(409).send({ error: 'Conflict', message: `${user.name} already has a membership in this shop.` });
+      return;
+    }
+
+    const member = await prisma.$transaction(async (tx) => {
+      const created = await tx.userShopAccess.create({
+        data: { userId: user.id, shopId: params.shopId, role: body.role, createdByUserId: actor?.id ?? null },
+      });
+      await tx.auditLog.create({
+        data: {
+          actorUserId: actor?.id ?? null,
+          actorEmail: actor?.email ?? null,
+          action: 'member.added',
+          resource: `shop:${params.shopId}`,
+          metadata: {
+            shopId: params.shopId,
+            shopName: shop.name,
+            memberUserId: user.id,
+            memberName: user.name,
+            memberEmail: user.email,
+            actorName: actor?.name ?? null,
+            toRole: body.role,
+          } as any,
+        },
+      });
+      return created;
+    });
+
+    const full = await prisma.userShopAccess.findUnique({ where: { id: member.id }, include: memberInclude });
+    reply.code(201).send({ member: serializeMember(full) });
+  });
+
+  fastify.patch('/admin/shops/:shopId/members/:membershipId', {
+    schema: {
+      tags: ['Admin'],
+      summary: 'Update a shop membership (SUPERADMIN)',
+      description: 'Changes a member\'s role and/or membership status. Cannot leave an active shop without an active owner. Requires SUPERADMIN.',
+      params: { type: 'object', required: ['shopId', 'membershipId'], properties: { shopId: { type: 'string' }, membershipId: { type: 'string' } } },
+      body: {
+        type: 'object',
+        properties: { role: { type: 'string', enum: ['OWNER', 'SELLER'] }, active: { type: 'boolean' } },
+      },
+      response: { 200: { type: 'object', additionalProperties: true }, ...errorResponses },
+    },
+  }, async (request, reply) => {
+    const params = membershipParams.parse(request.params);
+    const body = updateMemberSchema.parse(request.body);
+    const actor = (request as any).user;
+
+    const membership = await prisma.userShopAccess.findFirst({
+      where: { id: params.membershipId, shopId: params.shopId },
+      include: { user: { select: { id: true, name: true, email: true } }, shop: { select: { id: true, name: true } } },
+    });
+    if (!membership) {
+      reply.code(404).send({ error: 'Not Found', message: 'Membership not found in this shop.' });
+      return;
+    }
+    if (body.role === undefined && body.active === undefined) {
+      reply.code(400).send({ error: 'Bad Request', message: 'Provide a role or active status to update.' });
+      return;
+    }
+
+    // Snapshot before the transaction — the membership object must not be
+    // read after the update for audit "from" values.
+    const prevRole = membership.role;
+    const prevActive = membership.active;
+
+    try {
+      const updated = await prisma.$transaction(async (tx) => {
+        await assertNotLastActiveOwner(tx, params.shopId, membership, body.role, body.active);
+
+        const next = await tx.userShopAccess.update({
+          where: { id: membership.id },
+          data: {
+            ...(body.role !== undefined ? { role: body.role } : {}),
+            ...(body.active !== undefined ? { active: body.active } : {}),
+          },
+        });
+
+        if (body.role !== undefined && body.role !== prevRole) {
+          await tx.auditLog.create({
+            data: {
+              actorUserId: actor?.id ?? null,
+              actorEmail: actor?.email ?? null,
+              action: 'member.role.update',
+              resource: `shop:${params.shopId}`,
+              metadata: {
+                shopId: params.shopId,
+                shopName: membership.shop?.name ?? null,
+                memberUserId: membership.user.id,
+                memberName: membership.user.name,
+                memberEmail: membership.user.email,
+                actorName: actor?.name ?? null,
+                fromRole: prevRole,
+                toRole: body.role,
+              } as any,
+            },
+          });
+        }
+        if (body.active !== undefined && body.active !== prevActive) {
+          await tx.auditLog.create({
+            data: {
+              actorUserId: actor?.id ?? null,
+              actorEmail: actor?.email ?? null,
+              action: 'member.status.update',
+              resource: `shop:${params.shopId}`,
+              metadata: {
+                shopId: params.shopId,
+                shopName: membership.shop?.name ?? null,
+                memberUserId: membership.user.id,
+                memberName: membership.user.name,
+                memberEmail: membership.user.email,
+                actorName: actor?.name ?? null,
+                fromActive: prevActive,
+                toActive: body.active,
+              } as any,
+            },
+          });
+        }
+        return next;
+      });
+
+      const full = await prisma.userShopAccess.findUnique({ where: { id: updated.id }, include: memberInclude });
+      reply.send({ member: serializeMember(full) });
+    } catch (error) {
+      const statusCode = (error as { statusCode?: number })?.statusCode;
+      if (statusCode === 400) {
+        reply.code(400).send({ error: 'Bad Request', message: (error as Error).message });
+        return;
+      }
+      throw error;
+    }
+  });
+
+  fastify.delete('/admin/shops/:shopId/members/:membershipId', {
+    schema: {
+      tags: ['Admin'],
+      summary: 'Remove a membership (SUPERADMIN)',
+      description: 'Deletes the membership without deleting the user account or historical data. Cannot remove the last active owner of an active shop. Requires SUPERADMIN.',
+      params: { type: 'object', required: ['shopId', 'membershipId'], properties: { shopId: { type: 'string' }, membershipId: { type: 'string' } } },
+      response: { 200: { type: 'object', additionalProperties: true }, ...errorResponses },
+    },
+  }, async (request, reply) => {
+    const params = membershipParams.parse(request.params);
+    const actor = (request as any).user;
+
+    const membership = await prisma.userShopAccess.findFirst({
+      where: { id: params.membershipId, shopId: params.shopId },
+      include: { user: { select: { id: true, name: true, email: true } }, shop: { select: { id: true, name: true } } },
+    });
+    if (!membership) {
+      reply.code(404).send({ error: 'Not Found', message: 'Membership not found in this shop.' });
+      return;
+    }
+
+    try {
+      await prisma.$transaction(async (tx) => {
+        await assertNotLastActiveOwner(tx, params.shopId, membership);
+        await tx.userShopAccess.delete({ where: { id: membership.id } });
+        await tx.auditLog.create({
+          data: {
+            actorUserId: actor?.id ?? null,
+            actorEmail: actor?.email ?? null,
+            action: 'member.removed',
+            resource: `shop:${params.shopId}`,
+            metadata: {
+              shopId: params.shopId,
+              shopName: membership.shop?.name ?? null,
+              memberUserId: membership.user.id,
+              memberName: membership.user.name,
+              memberEmail: membership.user.email,
+              actorName: actor?.name ?? null,
+              fromRole: membership.role,
+            } as any,
+          },
+        });
+      });
+      reply.send({ removed: true });
+    } catch (error) {
+      const statusCode = (error as { statusCode?: number })?.statusCode;
+      if (statusCode === 400) {
+        reply.code(400).send({ error: 'Bad Request', message: (error as Error).message });
+        return;
+      }
+      throw error;
+    }
   });
 };
 

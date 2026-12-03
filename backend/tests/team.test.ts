@@ -6,6 +6,9 @@ const state = vi.hoisted(() => ({
   membershipUpdates: [] as any[],
   userUpdates: [] as any[],
   refreshTokenCreates: 0,
+  memberCreates: [] as any[],
+  memberDeletes: [] as any[],
+  auditCreates: [] as any[],
 }));
 
 // Mutable fixtures so tests can simulate state changes (e.g. password change).
@@ -60,10 +63,37 @@ const inactiveSellerUser = {
   active: false,
 };
 
+// Registered user who is NOT a member of shop-1 — eligible to be added.
+const candidateUser = {
+  id: 'user-candidate',
+  name: 'Candidate User',
+  email: 'candidate@other.com',
+  active: true,
+  mustChangePassword: false,
+  platformRole: null,
+  passwordHash: '',
+  memberships: [
+    { shopId: 'shop-2', role: 'SELLER', active: true, shop: { id: 'shop-2', name: 'Other Shop' } },
+  ],
+};
+
+const superadminUser = {
+  id: 'user-admin',
+  name: 'Platform Admin',
+  email: 'root@platform.com',
+  active: true,
+  mustChangePassword: false,
+  platformRole: 'SUPERADMIN',
+  passwordHash: '',
+  memberships: [],
+};
+
 const allUsers: Record<string, any> = {
   'user-owner': ownerUser,
   'user-seller': sellerUser,
   'user-inactive': inactiveSellerUser,
+  'user-candidate': candidateUser,
+  'user-admin': superadminUser,
 };
 
 const applyMemberships = (user: any) => ({
@@ -88,9 +118,23 @@ vi.mock('../src/lib/prisma.js', () => {
     },
     userShopAccess: {
       findFirst: vi.fn(async () => sellerMembership),
+      create: vi.fn(async ({ data }: any) => {
+        state.memberCreates.push(data);
+        return { id: 'mem-new', ...data, active: true, createdAt: new Date() };
+      }),
+      delete: vi.fn(async ({ where }: any) => {
+        state.memberDeletes.push(where);
+        return {};
+      }),
       update: vi.fn(async ({ where, data }: any) => {
         state.membershipUpdates.push({ where, data });
         return sellerMembership;
+      }),
+    },
+    auditLog: {
+      create: vi.fn(async ({ data }: any) => {
+        state.auditCreates.push(data);
+        return { id: 'audit-1', ...data };
       }),
     },
   };
@@ -113,6 +157,18 @@ vi.mock('../src/lib/prisma.js', () => {
             return found ?? null;
           }
           return null;
+        }),
+        findMany: vi.fn(async ({ where, include }: any = {}) => {
+          const q = (where?.OR?.[0]?.name?.contains ?? where?.OR?.[1]?.email?.contains ?? '').toLowerCase();
+          const shopId = include?.memberships?.where?.shopId;
+          return Object.values(allUsers)
+            .filter((u: any) => u.platformRole !== 'SUPERADMIN')
+            .filter((u: any) => !q || u.name.toLowerCase().includes(q) || u.email.toLowerCase().includes(q))
+            .slice(0, include ? 20 : undefined)
+            .map((u: any) => ({
+              ...u,
+              memberships: (u.memberships ?? []).filter((m: any) => !shopId || m.shopId === shopId),
+            }));
         }),
         update: vi.fn(async ({ where, data }: any) => {
           state.userUpdates.push({ where, data });
@@ -518,5 +574,132 @@ describe('Seller account management, first login, and shop isolation', () => {
     });
 
     expect(response.statusCode).toBe(401);
+  });
+
+  it('lets an owner search registered users as member candidates', async () => {
+    const response = await app.inject({
+      method: 'GET',
+      url: '/api/shops/shop-1/member-candidates?q=candidate',
+      headers: headers(ownerToken),
+    });
+
+    expect(response.statusCode).toBe(200);
+    const body = response.json();
+    const candidate = body.candidates.find((c: any) => c.id === 'user-candidate');
+    expect(candidate).toBeTruthy();
+    expect(candidate.existingMembership).toBeNull();
+    // SUPERADMIN accounts are never candidates.
+    expect(body.candidates.every((c: any) => c.id !== 'user-admin')).toBe(true);
+  });
+
+  it('lets an owner add an existing user as a SELLER with audit logging', async () => {
+    state.memberCreates.length = 0;
+    state.auditCreates.length = 0;
+
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/shops/shop-1/members',
+      headers: headers(ownerToken),
+      payload: { userId: 'user-candidate' },
+    });
+
+    expect(response.statusCode).toBe(201);
+    expect(response.json().member.role).toBe('SELLER');
+    expect(state.memberCreates[0].role).toBe('SELLER');
+    expect(state.memberCreates[0].createdByUserId).toBe('user-owner');
+    expect(state.auditCreates.some((a) => a.action === 'member.added')).toBe(true);
+  });
+
+  it('rejects duplicate memberships for the same user and shop', async () => {
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/shops/shop-1/members',
+      headers: headers(ownerToken),
+      payload: { userId: 'user-seller' },
+    });
+
+    expect(response.statusCode).toBe(409);
+  });
+
+  it('rejects owners adding SUPERADMIN accounts or managing other shops', async () => {
+    const superadmin = await app.inject({
+      method: 'POST',
+      url: '/api/shops/shop-1/members',
+      headers: headers(ownerToken),
+      payload: { userId: 'user-admin' },
+    });
+    expect(superadmin.statusCode).toBe(403);
+
+    const otherShop = await app.inject({
+      method: 'POST',
+      url: '/api/shops/shop-other/members',
+      headers: headers(ownerToken),
+      payload: { userId: 'user-candidate' },
+    });
+    expect(otherShop.statusCode).toBe(403);
+
+    const sellerAttempt = await app.inject({
+      method: 'POST',
+      url: '/api/shops/shop-1/members',
+      headers: headers(sellerToken),
+      payload: { userId: 'user-candidate' },
+    });
+    expect(sellerAttempt.statusCode).toBe(403);
+  });
+
+  it('lets an owner remove a seller membership without deleting the account', async () => {
+    state.memberDeletes.length = 0;
+    state.auditCreates.length = 0;
+
+    const response = await app.inject({
+      method: 'DELETE',
+      url: '/api/shops/shop-1/team/user-seller',
+      headers: headers(ownerToken),
+      payload: {},
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json().removed).toBe(true);
+    expect(state.memberDeletes[0].id).toBe(sellerMembership.id);
+    expect(state.auditCreates.some((a) => a.action === 'member.removed')).toBe(true);
+    expect(allUsers['user-seller']).toBeTruthy();
+  });
+
+  it('prevents owners from removing owner memberships', async () => {
+    const response = await app.inject({
+      method: 'DELETE',
+      url: '/api/shops/shop-1/team/user-owner',
+      headers: headers(ownerToken),
+      payload: {},
+    });
+
+    expect(response.statusCode).toBe(404);
+  });
+
+  it('denies sellers access to member-candidate search and member endpoints', async () => {
+    sellerUser.mustChangePassword = false;
+
+    const search = await app.inject({
+      method: 'GET',
+      url: '/api/shops/shop-1/member-candidates?q=test',
+      headers: headers(sellerToken),
+    });
+    expect(search.statusCode).toBe(403);
+
+    const add = await app.inject({
+      method: 'POST',
+      url: '/api/shops/shop-1/members',
+      headers: headers(sellerToken),
+      payload: { userId: 'user-candidate' },
+    });
+    expect(add.statusCode).toBe(403);
+
+    const remove = await app.inject({
+      method: 'DELETE',
+      url: '/api/shops/shop-1/team/user-candidate',
+      headers: headers(sellerToken),
+      payload: {},
+    });
+    expect(remove.statusCode).toBe(403);
   });
 });

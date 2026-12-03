@@ -1,5 +1,12 @@
 import React from 'react';
-import { View, Text, StyleSheet, ScrollView, Alert } from 'react-native';
+import {
+  View,
+  Text,
+  StyleSheet,
+  ScrollView,
+  Alert,
+  Pressable,
+} from 'react-native';
 import { useRouter } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useAuth } from '@/src/contexts/AuthContext';
@@ -30,6 +37,14 @@ export default function AdminAccountScreen() {
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
       <ScrollView contentContainerStyle={styles.scrollContent}>
+        <Pressable onPress={() => router.back()} style={styles.backButton}>
+          <SymbolView
+            name={{ ios: 'chevron.left', android: 'arrow_back', web: 'arrow_back' }}
+            tintColor={colors.primary}
+            size={20}
+          />
+          <Text style={[styles.backText, { color: colors.primary }]}>Back</Text>
+        </Pressable>
         <View style={styles.header}>
           <SymbolView
             name={{ ios: 'person.crop.circle', android: 'account_circle', web: 'account_circle' }}
@@ -85,6 +100,8 @@ export default function AdminAccountScreen() {
 const styles = StyleSheet.create({
   container: { flex: 1 },
   scrollContent: { padding: 20 },
+  backButton: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', marginBottom: 12, paddingVertical: 4 },
+  backText: { fontSize: 15, fontWeight: '600', marginLeft: 2 },
   header: { alignItems: 'center', marginBottom: 24 },
   name: { fontSize: 24, fontWeight: '700', marginTop: 12 },
   email: { fontSize: 14, marginTop: 4 },

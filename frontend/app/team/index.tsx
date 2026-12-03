@@ -8,6 +8,7 @@ import {
   ActivityIndicator,
   RefreshControl,
   Alert,
+  TextInput,
 } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
@@ -29,6 +30,7 @@ export default function TeamScreen() {
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [updatingId, setUpdatingId] = useState<string | null>(null);
+  const [search, setSearch] = useState('');
 
   const loadTeam = useCallback(async () => {
     if (!currentShop) return;
@@ -98,10 +100,49 @@ export default function TeamScreen() {
 
   const isActive = (m: TeamMember) => m.membershipActive && m.userActive;
 
+  const addedByLabel = (m: TeamMember) => {
+    if (!m.addedBy) return 'Unknown';
+    if (m.addedBy.platformRole === 'SUPERADMIN') return `${m.addedBy.name} (Platform Admin)`;
+    return m.addedBy.name;
+  };
+
+  const q = search.trim().toLowerCase();
+  const filtered = q
+    ? members.filter((m) => m.name.toLowerCase().includes(q) || m.email.toLowerCase().includes(q))
+    : members;
+  const activeCount = members.filter(isActive).length;
+  const sellerCount = members.filter((m) => m.role === 'SELLER').length;
+
+  const removeMember = (member: TeamMember) => {
+    if (!currentShop) return;
+    Alert.alert(
+      'Remove member?',
+      `Remove ${member.name} from ${currentShop.name}? Their account and sales history are preserved.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Remove',
+          style: 'destructive',
+          onPress: async () => {
+            setUpdatingId(member.userId);
+            try {
+              await teamApi.removeMember(currentShop.id, member.userId);
+              await loadTeam();
+            } catch (err) {
+              Alert.alert('Error', err instanceof Error ? err.message : 'Remove failed');
+            } finally {
+              setUpdatingId(null);
+            }
+          },
+        },
+      ],
+    );
+  };
+
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
       <FlatList
-        data={members}
+        data={filtered}
         keyExtractor={(item) => item.userId}
         contentContainerStyle={styles.list}
         refreshControl={
@@ -116,17 +157,32 @@ export default function TeamScreen() {
         }
         ListHeaderComponent={
           <View>
-            <Text style={[styles.title, { color: colors.text }]}>Team</Text>
+            <Text style={[styles.title, { color: colors.text }]}>Members</Text>
             <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
               {currentShop?.name ?? 'Shop'} — {members.length} member{members.length === 1 ? '' : 's'}
+              {' '}• {sellerCount} seller{sellerCount === 1 ? '' : 's'} • {activeCount} active
             </Text>
+            <TextInput
+              style={[styles.searchInput, { backgroundColor: colors.card, borderColor: colors.border, color: colors.text }]}
+              placeholder="Search by name or email"
+              placeholderTextColor={colors.textSecondary}
+              value={search}
+              onChangeText={setSearch}
+            />
             {error && (
               <Card style={styles.errorCard}>
                 <Text style={{ color: colors.error }}>{error}</Text>
               </Card>
             )}
             <Button
-              title="Add Seller"
+              title="Add Existing User"
+              onPress={() => router.push('/team/add')}
+              variant="outline"
+              icon={{ ios: 'person.badge.plus', android: 'person_search', web: 'person_search' }}
+              style={styles.addButton}
+            />
+            <Button
+              title="Create Seller Account"
               onPress={() => router.push('/team/new')}
               icon={{ ios: 'person.badge.plus', android: 'person_add', web: 'person_add' }}
               style={styles.addButton}
@@ -142,6 +198,9 @@ export default function TeamScreen() {
               <View style={styles.memberInfo}>
                 <Text style={[styles.memberName, { color: colors.text }]}>{item.name}</Text>
                 <Text style={[styles.memberEmail, { color: colors.textSecondary }]}>{item.email}</Text>
+                <Text style={[styles.memberMeta, { color: colors.textSecondary }]} numberOfLines={1}>
+                  {item.role} • Added {item.createdAt ? new Date(item.createdAt).toLocaleDateString() : '—'} • by {addedByLabel(item)}
+                </Text>
               </View>
               <View style={styles.badges}>
                 <View style={[styles.roleBadge, { backgroundColor: item.role === 'OWNER' ? colors.primary : colors.warning }]}>
@@ -183,6 +242,15 @@ export default function TeamScreen() {
                 )}
               </TouchableOpacity>
             )}
+            {item.role === 'SELLER' && (
+              <TouchableOpacity
+                style={[styles.removeButton, { borderColor: colors.error }]}
+                onPress={() => removeMember(item)}
+                disabled={updatingId === item.userId}
+              >
+                <Text style={[styles.toggleText, { color: colors.error }]}>Remove from shop</Text>
+              </TouchableOpacity>
+            )}
           </Card>
         )}
         ListEmptyComponent={
@@ -221,6 +289,16 @@ const styles = StyleSheet.create({
   memberInfo: { flex: 1, marginLeft: 12 },
   memberName: { fontSize: 16, fontWeight: '600' },
   memberEmail: { fontSize: 13, marginTop: 2 },
+  memberMeta: { fontSize: 12, marginTop: 3 },
+  searchInput: {
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    fontSize: 15,
+    marginBottom: 12,
+    marginTop: 12,
+  },
   badges: { flexDirection: 'row', gap: 6 },
   roleBadge: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 10 },
   roleBadgeText: { color: '#fff', fontSize: 10, fontWeight: '700' },
@@ -235,6 +313,15 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   toggleText: { fontSize: 14, fontWeight: '600' },
+  removeButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingVertical: 10,
+    marginTop: 8,
+  },
   emptyCard: { padding: 32, alignItems: 'center' },
   emptyText: { fontSize: 16, fontWeight: '600', marginTop: 12 },
 });

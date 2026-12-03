@@ -6,6 +6,7 @@ import {
   StyleSheet,
   ActivityIndicator,
   Alert,
+  Pressable,
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
@@ -103,6 +104,14 @@ export default function AdminShopDetailScreen() {
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
       <ScrollView contentContainerStyle={styles.scrollContent}>
+        <Pressable onPress={() => router.back()} style={styles.backButton}>
+          <SymbolView
+            name={{ ios: 'chevron.left', android: 'arrow_back', web: 'arrow_back' }}
+            tintColor={colors.primary}
+            size={20}
+          />
+          <Text style={[styles.backText, { color: colors.primary }]}>All Shops</Text>
+        </Pressable>
         <View style={styles.header}>
           <SymbolView
             name={{ ios: 'building.2', android: 'business', web: 'business' }}
@@ -174,6 +183,24 @@ export default function AdminShopDetailScreen() {
           </View>
         </Card>
 
+        <Card style={styles.card}>
+          <Text style={[styles.cardTitle, { color: colors.text }]}>Members</Text>
+          <Text style={[styles.memberHint, { color: colors.textSecondary }]}>
+            {shop.memberCount} member{shop.memberCount === 1 ? '' : 's'} — view profiles, roles, and manage memberships.
+          </Text>
+          <Pressable
+            style={[styles.membersLink, { borderColor: colors.primary }]}
+            onPress={() => router.push(`/admin/shops/${shop.id}/members`)}
+          >
+            <Text style={[styles.membersLinkText, { color: colors.primary }]}>Manage Members</Text>
+            <SymbolView
+              name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }}
+              tintColor={colors.primary}
+              size={16}
+            />
+          </Pressable>
+        </Card>
+
         <Button
           title={shop.status === 'SUSPENDED' ? 'Reactivate Shop' : 'Suspend Shop'}
           onPress={handleToggleStatus}
@@ -190,6 +217,8 @@ const styles = StyleSheet.create({
   container: { flex: 1 },
   loading: { flex: 1, justifyContent: 'center' },
   scrollContent: { padding: 20 },
+  backButton: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', marginBottom: 12, paddingVertical: 4 },
+  backText: { fontSize: 15, fontWeight: '600', marginLeft: 2 },
   header: { alignItems: 'center', marginBottom: 20 },
   title: { fontSize: 24, fontWeight: '700', marginTop: 12, marginBottom: 8 },
   statusPill: { borderRadius: 12, paddingHorizontal: 12, paddingVertical: 5 },
@@ -200,6 +229,17 @@ const styles = StyleSheet.create({
   rowLabel: { fontSize: 14 },
   rowValue: { fontSize: 14, fontWeight: '600', flexShrink: 1, textAlign: 'right' },
   actionButton: { marginBottom: 24 },
+  memberHint: { fontSize: 13, marginBottom: 10 },
+  membersLink: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingVertical: 10,
+    gap: 4,
+  },
+  membersLinkText: { fontSize: 14, fontWeight: '600' },
   stateContainer: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32 },
   stateText: { fontSize: 15, marginTop: 12, textAlign: 'center' },
   retryText: { fontSize: 14, fontWeight: '600', marginTop: 12 },

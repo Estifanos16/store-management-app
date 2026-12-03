@@ -10,29 +10,18 @@ import {
 } from 'react-native';
 import { SymbolView } from 'expo-symbols';
 import { adminApi, AdminAuditLog } from '@/src/services/api/adminApi';
+import {
+  describeAuditAction,
+  describeAuditDetail,
+  describeAuditResource,
+  auditActionTone,
+  formatAuditTimestamp,
+} from '@/src/utils/auditLog';
 import Colors from '@/constants/Colors';
 import { useColorScheme } from '@/components/useColorScheme';
 import { Card, Button } from '@/src/components/common';
 
 const PAGE_SIZE = 20;
-
-function formatTimestamp(iso: string): string {
-  const d = new Date(iso);
-  return d.toLocaleString(undefined, {
-    month: 'short',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-}
-
-function formatMetadata(metadata: AdminAuditLog['metadata']): string | null {
-  if (!metadata || typeof metadata !== 'object') return null;
-  const parts = Object.entries(metadata)
-    .filter(([, v]) => v !== null && v !== undefined)
-    .map(([k, v]) => `${k}: ${typeof v === 'object' ? JSON.stringify(v) : String(v)}`);
-  return parts.length ? parts.join('  •  ') : null;
-}
 
 export default function AdminAuditScreen() {
   const colorScheme = useColorScheme();
@@ -129,24 +118,39 @@ export default function AdminAuditScreen() {
             </View>
           }
           renderItem={({ item }) => {
-            const meta = formatMetadata(item.metadata);
+            const tone = auditActionTone(item);
+            const toneColors = {
+              success: { bg: colors.successBg, fg: colors.successText },
+              warning: { bg: colors.warningBg, fg: colors.warningText },
+              error: { bg: colors.errorBg, fg: colors.errorText },
+              primary: { bg: colors.primary + '20', fg: colors.primary },
+            }[tone];
+            const detail = describeAuditDetail(item);
+            const resource = describeAuditResource(item.resource);
             return (
               <Card style={styles.logCard}>
-                <View style={styles.logHeader}>
-                  <Text style={[styles.logAction, { color: colors.primary }]}>{item.action}</Text>
+                <View style={styles.logTopRow}>
+                  <View style={[styles.actionChip, { backgroundColor: toneColors.bg }]}>
+                    <Text style={[styles.actionChipText, { color: toneColors.fg }]} numberOfLines={2}>
+                      {describeAuditAction(item)}
+                    </Text>
+                  </View>
                   <Text style={[styles.logTime, { color: colors.textSecondary }]}>
-                    {formatTimestamp(item.createdAt)}
+                    {formatAuditTimestamp(item.createdAt)}
                   </Text>
                 </View>
-                <Text style={[styles.logActor, { color: colors.textSecondary }]}>
+                <Text style={[styles.logActor, { color: colors.text }]}>
                   {item.actorEmail ?? item.actorUserId ?? 'system'}
-                  {item.resource ? `  •  ${item.resource}` : ''}
                 </Text>
-                {meta ? (
-                  <Text style={[styles.logMeta, { color: colors.textSecondary }]} numberOfLines={3}>
-                    {meta}
-                  </Text>
-                ) : null}
+                <Text style={[styles.logMeta, { color: colors.textSecondary }]}>
+                  {[
+                    resource,
+                    detail,
+                    item.action !== describeAuditAction(item) ? item.action : null,
+                  ]
+                    .filter(Boolean)
+                    .join('  •  ')}
+                </Text>
               </Card>
             );
           }}
@@ -193,11 +197,12 @@ const styles = StyleSheet.create({
   },
   listContent: { padding: 20, paddingTop: 8 },
   logCard: { marginBottom: 10, padding: 14 },
-  logHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  logAction: { fontSize: 14, fontWeight: '700', flexShrink: 1 },
-  logTime: { fontSize: 12, marginLeft: 8 },
-  logActor: { fontSize: 13, marginTop: 4 },
-  logMeta: { fontSize: 12, marginTop: 6 },
+  logTopRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 },
+  actionChip: { borderRadius: 10, paddingHorizontal: 10, paddingVertical: 4, flexShrink: 1, maxWidth: '75%' },
+  actionChipText: { fontSize: 13, fontWeight: '700' },
+  logTime: { fontSize: 12, flexShrink: 0, marginTop: 4 },
+  logActor: { fontSize: 14, fontWeight: '600', marginTop: 8 },
+  logMeta: { fontSize: 12, marginTop: 4 },
   pagination: {
     flexDirection: 'row',
     alignItems: 'center',
