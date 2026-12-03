@@ -16,6 +16,7 @@ const state = vi.hoisted(() => ({
   memberCreates: [] as any[],
   memberUpdates: [] as any[],
   memberDeletes: [] as any[],
+  memberCreateShouldFail: false,
 }));
 
 // In-memory membership store for the SUPERADMIN member-management endpoints.
@@ -152,6 +153,7 @@ const tx = {
   },
   userShopAccess: {
     create: vi.fn(async ({ data }: any) => {
+      if (state.memberCreateShouldFail) throw new Error('membership create failed');
       state.memberCreates.push(data);
       const created = {
         id: `mem-${memberStore.length + 1}`,
@@ -972,6 +974,92 @@ describe('SUPERADMIN platform access', () => {
         payload,
       });
       expect(response.statusCode, `${method} ${url}`).toBe(403);
+    }
+  });
+
+  it('lets a superadmin register a new OWNER and SELLER', async () => {
+    state.memberCreates.length = 0;
+    state.auditCreates.length = 0;
+
+    const asOwner = await app.inject({
+      method: 'POST',
+      url: '/api/admin/shops/shop-a/members/register',
+      headers: headers(adminToken),
+      payload: { name: 'Reg Owner', email: 'regowner@shop.com', phone: '0911000001', password: 'TempPass123', role: 'OWNER' },
+    });
+    expect(asOwner.statusCode).toBe(201);
+    expect(asOwner.json().member.role).toBe('OWNER');
+    expect(state.memberCreates[0].createdByUserId).toBe('user-admin');
+    expect(state.registerCreates.at(-1).phone).toBe('0911000001');
+
+    const asSeller = await app.inject({
+      method: 'POST',
+      url: '/api/admin/shops/shop-a/members/register',
+      headers: headers(adminToken),
+      payload: { name: 'Reg Seller', email: 'regseller@shop.com', password: 'TempPass123', role: 'SELLER' },
+    });
+    expect(asSeller.statusCode).toBe(201);
+    expect(asSeller.json().member.role).toBe('SELLER');
+
+    const audits = state.auditCreates.filter((a) => a.action === 'member.registered');
+    expect(audits).toHaveLength(2);
+    expect(audits[0].metadata.source).toBe('SUPERADMIN');
+    expect(audits[0].metadata.toRole).toBe('OWNER');
+
+    // Clean up memberships created by this test.
+    for (let i = memberStore.length - 1; i >= 0; i--) {
+      if (['user-new'].includes(memberStore[i].userId)) memberStore.splice(i, 1);
+    }
+  });
+
+  it('rejects duplicate emails, invalid roles, and non-superadmin registration', async () => {
+    const duplicate = await app.inject({
+      method: 'POST',
+      url: '/api/admin/shops/shop-a/members/register',
+      headers: headers(adminToken),
+      payload: { name: 'Dup', email: 'owner@shop.com', password: 'TempPass123', role: 'SELLER' },
+    });
+    expect(duplicate.statusCode).toBe(409);
+
+    const badRole = await app.inject({
+      method: 'POST',
+      url: '/api/admin/shops/shop-a/members/register',
+      headers: headers(adminToken),
+      payload: { name: 'Bad', email: 'bad@shop.com', password: 'TempPass123', role: 'SUPERADMIN' },
+    });
+    expect(badRole.statusCode).toBe(400);
+
+    const badPhone = await app.inject({
+      method: 'POST',
+      url: '/api/admin/shops/shop-a/members/register',
+      headers: headers(adminToken),
+      payload: { name: 'Bad', email: 'badphone@shop.com', phone: '123', password: 'TempPass123', role: 'SELLER' },
+    });
+    expect(badPhone.statusCode).toBe(400);
+
+    const ownerAttempt = await app.inject({
+      method: 'POST',
+      url: '/api/admin/shops/shop-a/members/register',
+      headers: headers(ownerToken),
+      payload: { name: 'Nope', email: 'nope@shop.com', password: 'TempPass123', role: 'SELLER' },
+    });
+    expect(ownerAttempt.statusCode).toBe(403);
+  });
+
+  it('rolls back registration when membership creation fails', async () => {
+    state.memberCreateShouldFail = true;
+    state.auditCreates.length = 0;
+    try {
+      const response = await app.inject({
+        method: 'POST',
+        url: '/api/admin/shops/shop-a/members/register',
+        headers: headers(adminToken),
+        payload: { name: 'Rollback', email: 'rollback@shop.com', password: 'TempPass123', role: 'SELLER' },
+      });
+      expect(response.statusCode).toBe(500);
+      expect(state.auditCreates.some((a) => a.action === 'member.registered')).toBe(false);
+    } finally {
+      state.memberCreateShouldFail = false;
     }
   });
 });

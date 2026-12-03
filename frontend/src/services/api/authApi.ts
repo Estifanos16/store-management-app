@@ -88,6 +88,7 @@ interface BackendUser {
   id: string;
   name: string;
   email: string;
+  phone?: string | null;
   active: boolean;
   mustChangePassword?: boolean;
   platformRole?: 'SUPERADMIN' | null;
@@ -115,7 +116,7 @@ const convertBackendUser = (backendUser: BackendUser): User => {
     id: backendUser.id,
     name: backendUser.name,
     email: backendUser.email,
-    phone: '',
+    phone: backendUser.phone ?? '',
     // SUPERADMIN is a platform role, not a shop membership role — it must
     // never be coerced into owner/seller. Shop-less users get no shop role.
     role: isSuperAdmin
@@ -234,7 +235,7 @@ export const authApi = {
     }
   },
 
-  async updateProfile(data: { name?: string; email?: string }): Promise<User> {
+  async updateProfile(data: { name?: string; email?: string; phone?: string | null }): Promise<User> {
     const response = await fetch(`${API_BASE_URL}/api/auth/profile`, {
       method: 'PATCH',
       headers: await getAuthHeaders(),

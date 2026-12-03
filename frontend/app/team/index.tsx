@@ -175,15 +175,8 @@ export default function TeamScreen() {
               </Card>
             )}
             <Button
-              title="Add Existing User"
+              title="Add Member"
               onPress={() => router.push('/team/add')}
-              variant="outline"
-              icon={{ ios: 'person.badge.plus', android: 'person_search', web: 'person_search' }}
-              style={styles.addButton}
-            />
-            <Button
-              title="Create Seller Account"
-              onPress={() => router.push('/team/new')}
               icon={{ ios: 'person.badge.plus', android: 'person_add', web: 'person_add' }}
               style={styles.addButton}
             />

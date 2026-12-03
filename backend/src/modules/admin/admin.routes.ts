@@ -1,6 +1,8 @@
 import { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import prisma from '../../lib/prisma.js';
+import * as argon2 from 'argon2';
+import { phoneField, normalizePhone } from '../../lib/phone.js';
 import { computeReturnAdjustments } from '../../lib/returnAdjustments.js';
 
 const shopIdParam = z.object({ shopId: z.string().min(1) });
@@ -22,6 +24,14 @@ const userStatusSchema = z.object({
 
 const addMemberSchema = z.object({
   userId: z.string().min(1),
+  role: z.enum(['OWNER', 'SELLER']),
+});
+
+const registerMemberSchema = z.object({
+  name: z.string().min(2),
+  email: z.string().email(),
+  phone: phoneField,
+  password: z.string().min(8),
   role: z.enum(['OWNER', 'SELLER']),
 });
 
@@ -377,6 +387,7 @@ const adminRoutes: FastifyPluginAsync = async (fastify) => {
     userId: membership.user.id,
     name: membership.user.name,
     email: membership.user.email,
+    phone: membership.user.phone ?? null,
     userActive: membership.user.active,
     mustChangePassword: Boolean(membership.user.mustChangePassword),
     platformRole: membership.user.platformRole ?? null,
@@ -399,6 +410,7 @@ const adminRoutes: FastifyPluginAsync = async (fastify) => {
         id: true,
         name: true,
         email: true,
+        phone: true,
         active: true,
         mustChangePassword: true,
         platformRole: true,
@@ -522,6 +534,83 @@ const adminRoutes: FastifyPluginAsync = async (fastify) => {
     });
 
     const full = await prisma.userShopAccess.findUnique({ where: { id: member.id }, include: memberInclude });
+    reply.code(201).send({ member: serializeMember(full) });
+  });
+
+  // Register a brand-new platform user and add them to the shop in one
+  // transaction. SUPERADMIN may assign OWNER or SELLER; the initial password
+  // is temporary (mustChangePassword forces a change on first login).
+  fastify.post('/admin/shops/:shopId/members/register', {
+    schema: {
+      tags: ['Admin'],
+      summary: 'Register a new member account (SUPERADMIN)',
+      description: 'Creates a new user account with a one-time password and an OWNER or SELLER membership in the given shop. Rolls back if membership creation fails. Requires SUPERADMIN.',
+      params: { type: 'object', required: ['shopId'], properties: { shopId: { type: 'string' } } },
+      body: {
+        type: 'object',
+        required: ['name', 'email', 'password', 'role'],
+        properties: {
+          name: { type: 'string', minLength: 2 },
+          email: { type: 'string', format: 'email' },
+          phone: { type: 'string' },
+          password: { type: 'string', minLength: 8 },
+          role: { type: 'string', enum: ['OWNER', 'SELLER'] },
+        },
+      },
+      response: { 201: { type: 'object', additionalProperties: true }, ...errorResponses, 409: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } } },
+    },
+  }, async (request, reply) => {
+    const params = shopIdParam.parse(request.params);
+    const body = registerMemberSchema.parse(request.body);
+    const actor = (request as any).user;
+    const email = body.email.toLowerCase();
+
+    const shop = await prisma.shop.findUnique({ where: { id: params.shopId } });
+    if (!shop) {
+      reply.code(404).send({ error: 'Not Found', message: 'Shop not found.' });
+      return;
+    }
+
+    const existing = await prisma.user.findUnique({ where: { email } });
+    if (existing) {
+      reply.code(409).send({
+        error: 'Conflict',
+        message: 'An account with that email already exists. Use Add Existing User instead.',
+      });
+      return;
+    }
+
+    const passwordHash = await argon2.hash(body.password);
+
+    const result = await prisma.$transaction(async (tx) => {
+      const user = await tx.user.create({
+        data: { name: body.name, email, phone: normalizePhone(body.phone), passwordHash, mustChangePassword: true },
+      });
+      const membership = await tx.userShopAccess.create({
+        data: { userId: user.id, shopId: params.shopId, role: body.role, createdByUserId: actor?.id ?? null },
+      });
+      await tx.auditLog.create({
+        data: {
+          actorUserId: actor?.id ?? null,
+          actorEmail: actor?.email ?? null,
+          action: 'member.registered',
+          resource: `shop:${params.shopId}`,
+          metadata: {
+            shopId: params.shopId,
+            shopName: shop.name,
+            memberUserId: user.id,
+            memberName: user.name,
+            memberEmail: user.email,
+            actorName: actor?.name ?? null,
+            toRole: body.role,
+            source: 'SUPERADMIN',
+          } as any,
+        },
+      });
+      return { user, membership };
+    });
+
+    const full = await prisma.userShopAccess.findUnique({ where: { id: result.membership.id }, include: memberInclude });
     reply.code(201).send({ member: serializeMember(full) });
   });
 

@@ -9,6 +9,7 @@ const state = vi.hoisted(() => ({
   memberCreates: [] as any[],
   memberDeletes: [] as any[],
   auditCreates: [] as any[],
+  memberCreateShouldFail: false,
 }));
 
 // Mutable fixtures so tests can simulate state changes (e.g. password change).
@@ -119,6 +120,7 @@ vi.mock('../src/lib/prisma.js', () => {
     userShopAccess: {
       findFirst: vi.fn(async () => sellerMembership),
       create: vi.fn(async ({ data }: any) => {
+        if (state.memberCreateShouldFail) throw new Error('membership create failed');
         state.memberCreates.push(data);
         return { id: 'mem-new', ...data, active: true, createdAt: new Date() };
       }),
@@ -701,5 +703,158 @@ describe('Seller account management, first login, and shop isolation', () => {
       payload: {},
     });
     expect(remove.statusCode).toBe(403);
+  });
+
+  it('lets an owner register a new SELLER account in one transaction', async () => {
+    state.sellerCreates.length = 0;
+    state.memberCreates.length = 0;
+    state.auditCreates.length = 0;
+
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/shops/shop-1/members/register',
+      headers: headers(ownerToken),
+      payload: { name: 'Brand New', email: 'brandnew@shop.com', password: 'TempPass123' },
+    });
+
+    expect(response.statusCode).toBe(201);
+    const body = response.json();
+    expect(body.member.role).toBe('SELLER');
+    expect(body.member.mustChangePassword).toBe(true);
+    expect(JSON.stringify(body)).not.toContain('passwordHash');
+
+    const createdUser = state.sellerCreates[0];
+    expect(createdUser.mustChangePassword).toBe(true);
+    expect(createdUser.email).toBe('brandnew@shop.com');
+    expect(createdUser.passwordHash).not.toBe('TempPass123');
+    expect(await argon2.verify(createdUser.passwordHash, 'TempPass123')).toBe(true);
+
+    expect(state.memberCreates[0].role).toBe('SELLER');
+    expect(state.memberCreates[0].createdByUserId).toBe('user-owner');
+    const audit = state.auditCreates.find((a) => a.action === 'member.registered');
+    expect(audit).toBeTruthy();
+    expect(audit.metadata.source).toBe('OWNER');
+    expect(audit.metadata.toRole).toBe('SELLER');
+  });
+
+  it('rejects registering a duplicate email and points to Add Existing User', async () => {
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/shops/shop-1/members/register',
+      headers: headers(ownerToken),
+      payload: { name: 'Dup', email: 'seller@shop.com', password: 'TempPass123' },
+    });
+
+    expect(response.statusCode).toBe(409);
+    expect(response.json().message).toMatch(/Add Existing User/i);
+  });
+
+  it('rejects seller and cross-shop registration attempts', async () => {
+    sellerUser.mustChangePassword = false;
+
+    const sellerAttempt = await app.inject({
+      method: 'POST',
+      url: '/api/shops/shop-1/members/register',
+      headers: headers(sellerToken),
+      payload: { name: 'Nope', email: 'nope@shop.com', password: 'TempPass123' },
+    });
+    expect(sellerAttempt.statusCode).toBe(403);
+
+    const otherShop = await app.inject({
+      method: 'POST',
+      url: '/api/shops/shop-other/members/register',
+      headers: headers(ownerToken),
+      payload: { name: 'Nope', email: 'nope2@shop.com', password: 'TempPass123' },
+    });
+    expect(otherShop.statusCode).toBe(403);
+  });
+
+  it('rolls back registration when membership creation fails', async () => {
+    state.memberCreateShouldFail = true;
+    state.auditCreates.length = 0;
+    try {
+      const response = await app.inject({
+        method: 'POST',
+        url: '/api/shops/shop-1/members/register',
+        headers: headers(ownerToken),
+        payload: { name: 'Rollback', email: 'rollback@shop.com', password: 'TempPass123' },
+      });
+      expect(response.statusCode).toBe(500);
+      expect(state.auditCreates.some((a) => a.action === 'member.registered')).toBe(false);
+    } finally {
+      state.memberCreateShouldFail = false;
+    }
+  });
+
+  it('lets an owner register a seller with a valid Ethiopian phone number', async () => {
+    state.sellerCreates.length = 0;
+
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/shops/shop-1/members/register',
+      headers: headers(ownerToken),
+      payload: { name: 'Phone User', email: 'phoneuser@shop.com', phone: '  +251911234567 ', password: 'TempPass123' },
+    });
+
+    expect(response.statusCode).toBe(201);
+    expect(state.sellerCreates[0].phone).toBe('+251911234567');
+    expect(response.json().member.phone).toBe('+251911234567');
+  });
+
+  it('rejects invalid phone formats during registration', async () => {
+    for (const phone of ['12345', '+1 555 0100', '0912', 'abc']) {
+      const response = await app.inject({
+        method: 'POST',
+        url: '/api/shops/shop-1/members/register',
+        headers: headers(ownerToken),
+        payload: { name: 'Bad Phone', email: `bad${phone.length}@shop.com`, phone, password: 'TempPass123' },
+      });
+      expect(response.statusCode, `phone=${phone}`).toBe(400);
+    }
+  });
+
+  it('lets a user update, clear, and validate their own phone number', async () => {
+    state.userUpdates.length = 0;
+
+    const set = await app.inject({
+      method: 'PATCH',
+      url: '/api/auth/profile',
+      headers: headers(sellerToken),
+      payload: { phone: '0912345678' },
+    });
+    expect(set.statusCode).toBe(200);
+    expect(set.json().user.phone).toBe('0912345678');
+    expect(state.userUpdates.at(-1).data.phone).toBe('0912345678');
+
+    const invalid = await app.inject({
+      method: 'PATCH',
+      url: '/api/auth/profile',
+      headers: headers(sellerToken),
+      payload: { phone: 'not-a-phone' },
+    });
+    expect(invalid.statusCode).toBe(400);
+
+    const clear = await app.inject({
+      method: 'PATCH',
+      url: '/api/auth/profile',
+      headers: headers(sellerToken),
+      payload: { phone: '' },
+    });
+    expect(clear.statusCode).toBe(200);
+    expect(clear.json().user.phone).toBeNull();
+    expect(state.userUpdates.at(-1).data.phone).toBeNull();
+  });
+
+  it('keeps profile phone updates scoped to the caller', async () => {
+    state.userUpdates.length = 0;
+
+    await app.inject({
+      method: 'PATCH',
+      url: '/api/auth/profile',
+      headers: headers(sellerToken),
+      payload: { phone: '0711000000', userId: 'user-owner' },
+    });
+
+    expect(state.userUpdates.every((u) => u.where.id === 'user-seller')).toBe(true);
   });
 });

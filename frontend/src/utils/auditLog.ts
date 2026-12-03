@@ -6,6 +6,7 @@ const ACTION_LABELS: Record<string, string> = {
   'shop.status.update': 'Shop status updated',
   'user.status.update': 'User status updated',
   'member.added': 'Member added',
+  'member.registered': 'Member registered',
   'member.role.update': 'Member role changed',
   'member.status.update': 'Member status changed',
   'member.removed': 'Member removed',
@@ -38,6 +39,8 @@ export function describeAuditAction(log: AdminAuditLog): string {
         return `Changed ${member}'s role in ${shop}`;
       case 'member.status.update':
         return `${meta.toActive === false ? 'Deactivated' : 'Activated'} ${member}'s membership`;
+      case 'member.registered':
+        return `Registered ${member} to ${shop}`;
       case 'member.removed':
         return `Removed ${member} from ${shop}`;
     }
@@ -85,7 +88,7 @@ export function auditActionTone(log: AdminAuditLog): AuditTone {
   if (log.action === 'user.status.update') {
     return meta.to === true ? 'success' : 'error';
   }
-  if (log.action === 'member.added' || log.action === 'member.role.update') return 'success';
+  if (log.action === 'member.added' || log.action === 'member.registered' || log.action === 'member.role.update') return 'success';
   if (log.action === 'member.removed' || log.action === 'member.status.update') {
     return meta.toActive === false ? 'error' : 'warning';
   }

@@ -1,4 +1,5 @@
 import Fastify from 'fastify';
+import { ZodError } from 'zod';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import jwt from '@fastify/jwt';
 import authRoutes from './modules/auth/auth.routes.js';
@@ -172,7 +173,13 @@ export async function buildServer() {
     const errorMessage = error instanceof Error && error.message ? error.message : 'Internal Server Error';
     const statusCode = (error as { statusCode?: unknown })?.statusCode;
 
-    if (typeof statusCode === 'number' && statusCode >= 400 && statusCode < 500) {
+    if (error instanceof ZodError) {
+      const issue = error.issues[0];
+      reply.code(400).send({
+        error: 'Bad Request',
+        message: issue ? `${issue.path.join('.') || 'field'}: ${issue.message}` : 'Invalid request data.',
+      });
+    } else if (typeof statusCode === 'number' && statusCode >= 400 && statusCode < 500) {
       const label = statusCode === 401 ? 'Unauthorized' : statusCode === 403 ? 'Forbidden' : statusCode === 404 ? 'Not Found' : 'Bad Request';
       reply.code(statusCode).send({ error: label, message: errorMessage });
     } else if (errorMessage.startsWith('Unauthorized')) {

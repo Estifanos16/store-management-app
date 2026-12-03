@@ -18,6 +18,7 @@ import Colors from '@/constants/Colors';
 import { useColorScheme } from '@/components/useColorScheme';
 import { useAuth } from '@/src/contexts/AuthContext';
 import { authApi } from '@/src/services/api/authApi';
+import { isValidPhone } from '@/src/utils/phone';
 
 export default function ProfileScreen() {
   const router = useRouter();
@@ -27,6 +28,7 @@ export default function ProfileScreen() {
 
   const [name, setName] = useState(user?.name ?? '');
   const [email, setEmail] = useState(user?.email ?? '');
+  const [phone, setPhone] = useState(user?.phone ?? '');
   const [isSaving, setIsSaving] = useState(false);
 
   const handleSave = async () => {
@@ -34,9 +36,17 @@ export default function ProfileScreen() {
       Alert.alert('Missing name', 'Please enter your full name.');
       return;
     }
+    if (!isValidPhone(phone)) {
+      Alert.alert('Invalid phone', 'Enter a valid Ethiopian phone number (e.g. 0912345678 or +251911234567), or leave it empty.');
+      return;
+    }
     setIsSaving(true);
     try {
-      await authApi.updateProfile({ name: name.trim(), email: email.trim().toLowerCase() });
+      await authApi.updateProfile({
+        name: name.trim(),
+        email: email.trim().toLowerCase(),
+        phone: phone.trim() === '' ? null : phone.trim(),
+      });
       await refreshUser();
       Alert.alert('Saved', 'Profile updated.', [{ text: 'OK', onPress: () => router.back() }]);
     } catch (error) {
@@ -82,6 +92,18 @@ export default function ProfileScreen() {
             autoCapitalize="none"
             autoCorrect={false}
             keyboardType="email-address"
+          />
+
+          <Text style={[styles.label, { color: colors.text }]}>Phone number</Text>
+          <TextInput
+            style={[styles.input, { backgroundColor: colors.background, borderColor: colors.border, color: colors.text }]}
+            value={phone}
+            onChangeText={setPhone}
+            placeholder="e.g. 0912345678 or +251911234567"
+            placeholderTextColor={colors.textSecondary}
+            autoCapitalize="none"
+            autoCorrect={false}
+            keyboardType="phone-pad"
           />
 
           <View style={[styles.infoRow, { borderBottomColor: colors.border }]}>

@@ -17,6 +17,7 @@ import { adminApi, AdminMember, AdminUser } from '@/src/services/api/adminApi';
 import Colors from '@/constants/Colors';
 import { useColorScheme } from '@/components/useColorScheme';
 import { Card, Button } from '@/src/components/common';
+import { isValidPhone } from '@/src/utils/phone';
 
 type RoleFilter = 'ALL' | 'OWNER' | 'SELLER';
 type StatusFilter = 'ALL' | 'ACTIVE' | 'INACTIVE';
@@ -51,12 +52,18 @@ export default function AdminShopMembersScreen() {
   const [busyId, setBusyId] = useState<string | null>(null);
 
   const [addOpen, setAddOpen] = useState(false);
+  const [addMode, setAddMode] = useState<'existing' | 'register'>('existing');
   const [userQuery, setUserQuery] = useState('');
   const [userResults, setUserResults] = useState<AdminUser[]>([]);
   const [searchingUsers, setSearchingUsers] = useState(false);
   const [selectedUser, setSelectedUser] = useState<AdminUser | null>(null);
   const [selectedRole, setSelectedRole] = useState<'OWNER' | 'SELLER'>('SELLER');
   const [adding, setAdding] = useState(false);
+  const [regName, setRegName] = useState('');
+  const [regEmail, setRegEmail] = useState('');
+  const [regPhone, setRegPhone] = useState('');
+  const [regPassword, setRegPassword] = useState('');
+  const [registering, setRegistering] = useState(false);
 
   const loadMembers = useCallback(async () => {
     if (!id) return;
@@ -123,6 +130,59 @@ export default function AdminShopMembersScreen() {
     });
   }, [members, search, roleFilter, statusFilter]);
 
+  const resetAddForm = () => {
+    setAddMode('existing');
+    setUserQuery('');
+    setUserResults([]);
+    setSelectedUser(null);
+    setSelectedRole('SELLER');
+    setRegName('');
+    setRegEmail('');
+    setRegPhone('');
+    setRegPassword('');
+  };
+
+  const confirmRegister = () => {
+    if (!id) return;
+    if (!regName.trim() || !regEmail.trim() || regPassword.length < 8) {
+      Alert.alert('Missing fields', 'Name, email, and a password of at least 8 characters are required.');
+      return;
+    }
+    if (!isValidPhone(regPhone)) {
+      Alert.alert('Invalid phone', 'Enter a valid Ethiopian phone number (e.g. 0912345678 or +251911234567), or leave it empty.');
+      return;
+    }
+    Alert.alert(
+      'Register member?',
+      `Create a new account for ${regName.trim()} (${regEmail.trim().toLowerCase()}) in ${shopName} as ${selectedRole}? They will set their own password on first login.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Register',
+          onPress: async () => {
+            setRegistering(true);
+            try {
+              await adminApi.registerMember(id, {
+                name: regName.trim(),
+                email: regEmail.trim().toLowerCase(),
+                phone: regPhone.trim() === '' ? undefined : regPhone.trim(),
+                password: regPassword,
+                role: selectedRole,
+              });
+              setAddOpen(false);
+              resetAddForm();
+              await loadMembers();
+            } catch (err) {
+              Alert.alert('Error', err instanceof Error ? err.message : 'Failed to register member');
+            } finally {
+              setRegistering(false);
+            }
+          },
+        },
+      ],
+    );
+  };
+
   const confirmAdd = () => {
     if (!id || !selectedUser) return;
     Alert.alert(
@@ -137,9 +197,7 @@ export default function AdminShopMembersScreen() {
             try {
               await adminApi.addMember(id, selectedUser.id, selectedRole);
               setAddOpen(false);
-              setSelectedUser(null);
-              setUserQuery('');
-              setUserResults([]);
+              resetAddForm();
               await loadMembers();
             } catch (err) {
               Alert.alert('Error', err instanceof Error ? err.message : 'Failed to add member');
@@ -387,67 +445,145 @@ export default function AdminShopMembersScreen() {
         }
       />
 
-      <Modal visible={addOpen} animationType="slide" transparent onRequestClose={() => setAddOpen(false)}>
+      <Modal visible={addOpen} animationType="slide" transparent onRequestClose={() => { setAddOpen(false); resetAddForm(); }}>
         <View style={styles.modalBackdrop}>
           <View style={[styles.modalCard, { backgroundColor: colors.background }]}>
             <Text style={[styles.modalTitle, { color: colors.text }]}>Add Member</Text>
-            <Text style={[styles.modalSub, { color: colors.textSecondary }]}>
-              Search for a registered user, then choose their role in {shopName}.
-            </Text>
 
-            <TextInput
-              style={[styles.searchInput, { backgroundColor: colors.card, borderColor: colors.border, color: colors.text }]}
-              placeholder="Search by name or email"
-              placeholderTextColor={colors.textSecondary}
-              value={userQuery}
-              onChangeText={searchUsers}
-              autoCapitalize="none"
-            />
+            <View style={styles.modeRow}>
+              {(['existing', 'register'] as const).map((mode) => (
+                <Pressable
+                  key={mode}
+                  onPress={() => setAddMode(mode)}
+                  style={[
+                    styles.modeChip,
+                    { borderColor: addMode === mode ? colors.primary : colors.border, backgroundColor: addMode === mode ? colors.primary : colors.card },
+                  ]}
+                >
+                  <Text style={[styles.chipText, { color: addMode === mode ? '#fff' : colors.text }]}>
+                    {mode === 'existing' ? 'Existing User' : 'Register New'}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
 
-            {searchingUsers && <ActivityIndicator size="small" color={colors.primary} style={styles.busy} />}
+            {addMode === 'existing' ? (
+              <>
+                <Text style={[styles.modalSub, { color: colors.textSecondary }]}>
+                  Search for a registered user, then choose their role in {shopName}.
+                </Text>
 
-            {!selectedUser && userResults.length > 0 && (
-              <ScrollView style={styles.results} keyboardShouldPersistTaps="handled">
-                {userResults.map((u) => (
-                  <Pressable
-                    key={u.id}
-                    style={[styles.resultRow, { borderColor: colors.border }]}
-                    onPress={() => setSelectedUser(u)}
-                  >
-                    <View style={[styles.avatar, { backgroundColor: colors.primary, width: 36, height: 36, borderRadius: 18 }]}>
-                      <Text style={[styles.avatarText, { fontSize: 14 }]}>{initials(u.name)}</Text>
+                <TextInput
+                  style={[styles.searchInput, { backgroundColor: colors.card, borderColor: colors.border, color: colors.text }]}
+                  placeholder="Search by name or email"
+                  placeholderTextColor={colors.textSecondary}
+                  value={userQuery}
+                  onChangeText={searchUsers}
+                  autoCapitalize="none"
+                />
+
+                {searchingUsers && <ActivityIndicator size="small" color={colors.primary} style={styles.busy} />}
+
+                {!selectedUser && userResults.length > 0 && (
+                  <ScrollView style={styles.results} keyboardShouldPersistTaps="handled">
+                    {userResults.map((u) => (
+                      <Pressable
+                        key={u.id}
+                        style={[styles.resultRow, { borderColor: colors.border }]}
+                        onPress={() => setSelectedUser(u)}
+                      >
+                        <View style={[styles.avatar, { backgroundColor: colors.primary, width: 36, height: 36, borderRadius: 18 }]}>
+                          <Text style={[styles.avatarText, { fontSize: 14 }]}>{initials(u.name)}</Text>
+                        </View>
+                        <View style={{ flex: 1 }}>
+                          <Text style={[styles.memberName, { color: colors.text }]} numberOfLines={1}>{u.name}</Text>
+                          <Text style={[styles.memberEmail, { color: colors.textSecondary }]} numberOfLines={1}>{u.email}</Text>
+                        </View>
+                      </Pressable>
+                    ))}
+                  </ScrollView>
+                )}
+
+                {selectedUser && (
+                  <View style={[styles.selectedBox, { borderColor: colors.primary, backgroundColor: colors.card }]}>
+                    <Text style={[styles.memberName, { color: colors.text }]}>{selectedUser.name}</Text>
+                    <Text style={[styles.memberEmail, { color: colors.textSecondary }]}>{selectedUser.email}</Text>
+                    <View style={styles.filterRow}>
+                      {renderFilterChip('OWNER', selectedRole === 'OWNER', () => setSelectedRole('OWNER'))}
+                      {renderFilterChip('SELLER', selectedRole === 'SELLER', () => setSelectedRole('SELLER'))}
                     </View>
-                    <View style={{ flex: 1 }}>
-                      <Text style={[styles.memberName, { color: colors.text }]} numberOfLines={1}>{u.name}</Text>
-                      <Text style={[styles.memberEmail, { color: colors.textSecondary }]} numberOfLines={1}>{u.email}</Text>
-                    </View>
-                  </Pressable>
-                ))}
-              </ScrollView>
-            )}
-
-            {selectedUser && (
-              <View style={[styles.selectedBox, { borderColor: colors.primary, backgroundColor: colors.card }]}>
-                <Text style={[styles.memberName, { color: colors.text }]}>{selectedUser.name}</Text>
-                <Text style={[styles.memberEmail, { color: colors.textSecondary }]}>{selectedUser.email}</Text>
+                    <Pressable onPress={() => setSelectedUser(null)}>
+                      <Text style={[styles.changeLink, { color: colors.primary }]}>Choose a different user</Text>
+                    </Pressable>
+                  </View>
+                )}
+              </>
+            ) : (
+              <>
+                <Text style={[styles.modalSub, { color: colors.textSecondary }]}>
+                  Create a new account and add them to {shopName}. They will set their own password on first login.
+                </Text>
+                <TextInput
+                  style={[styles.searchInput, { backgroundColor: colors.card, borderColor: colors.border, color: colors.text }]}
+                  placeholder="Full name"
+                  placeholderTextColor={colors.textSecondary}
+                  value={regName}
+                  onChangeText={setRegName}
+                  autoCapitalize="words"
+                />
+                <TextInput
+                  style={[styles.searchInput, { backgroundColor: colors.card, borderColor: colors.border, color: colors.text }]}
+                  placeholder="Email address"
+                  placeholderTextColor={colors.textSecondary}
+                  value={regEmail}
+                  onChangeText={setRegEmail}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  keyboardType="email-address"
+                />
+                <TextInput
+                  style={[styles.searchInput, { backgroundColor: colors.card, borderColor: colors.border, color: colors.text }]}
+                  placeholder="Phone number (optional, e.g. 0912345678)"
+                  placeholderTextColor={colors.textSecondary}
+                  value={regPhone}
+                  onChangeText={setRegPhone}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  keyboardType="phone-pad"
+                />
+                <TextInput
+                  style={[styles.searchInput, { backgroundColor: colors.card, borderColor: colors.border, color: colors.text }]}
+                  placeholder="Initial password (min 8 characters)"
+                  placeholderTextColor={colors.textSecondary}
+                  value={regPassword}
+                  onChangeText={setRegPassword}
+                  secureTextEntry
+                  autoCapitalize="none"
+                />
                 <View style={styles.filterRow}>
                   {renderFilterChip('OWNER', selectedRole === 'OWNER', () => setSelectedRole('OWNER'))}
                   {renderFilterChip('SELLER', selectedRole === 'SELLER', () => setSelectedRole('SELLER'))}
                 </View>
-                <Pressable onPress={() => setSelectedUser(null)}>
-                  <Text style={[styles.changeLink, { color: colors.primary }]}>Choose a different user</Text>
-                </Pressable>
-              </View>
+              </>
             )}
 
             <View style={styles.modalActions}>
-              <Button title="Cancel" variant="outline" onPress={() => setAddOpen(false)} style={{ flex: 1 }} />
-              <Button
-                title={adding ? 'Adding…' : 'Confirm Add'}
-                onPress={confirmAdd}
-                disabled={!selectedUser || adding}
-                style={{ flex: 1 }}
-              />
+              <Button title="Cancel" variant="outline" onPress={() => { setAddOpen(false); resetAddForm(); }} style={{ flex: 1 }} />
+              {addMode === 'existing' ? (
+                <Button
+                  title={adding ? 'Adding…' : 'Confirm Add'}
+                  onPress={confirmAdd}
+                  disabled={!selectedUser || adding}
+                  style={{ flex: 1 }}
+                />
+              ) : (
+                <Button
+                  title={registering ? 'Registering…' : 'Register'}
+                  onPress={confirmRegister}
+                  disabled={registering}
+                  style={{ flex: 1 }}
+                />
+              )}
             </View>
           </View>
         </View>
@@ -476,6 +612,8 @@ const styles = StyleSheet.create({
     fontSize: 15,
     marginBottom: 12,
   },
+  modeRow: { flexDirection: 'row', gap: 8, marginBottom: 14 },
+  modeChip: { flex: 1, borderWidth: 1, borderRadius: 16, paddingVertical: 9, alignItems: 'center' },
   filterRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 4 },
   chip: { borderWidth: 1, borderRadius: 16, paddingHorizontal: 14, paddingVertical: 7 },
   chipText: { fontSize: 13, fontWeight: '600' },

@@ -182,6 +182,20 @@ export const adminApi = {
     return data.member;
   },
 
+  async registerMember(
+    shopId: string,
+    payload: { name: string; email: string; phone?: string; password: string; role: 'OWNER' | 'SELLER' },
+  ): Promise<AdminMember> {
+    const response = await fetch(`${API_BASE_URL}/api/admin/shops/${shopId}/members/register`, {
+      method: 'POST',
+      headers: await getAuthHeaders(),
+      body: JSON.stringify(payload),
+    });
+    if (!response.ok) await parseError(response, 'Failed to register member');
+    const data = await response.json();
+    return data.member;
+  },
+
   async updateMember(
     shopId: string,
     membershipId: string,

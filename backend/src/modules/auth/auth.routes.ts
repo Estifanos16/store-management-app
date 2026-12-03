@@ -3,6 +3,7 @@ import { z } from 'zod';
 import crypto from 'node:crypto';
 import * as argon2 from 'argon2';
 import prisma from '../../lib/prisma.js';
+import { phoneUpdateField, normalizePhone } from '../../lib/phone.js';
 
 const registerSchema = z.object({
   name: z.string().min(2),
@@ -28,6 +29,7 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
     id: user.id,
     name: user.name,
     email: user.email,
+    phone: user.phone ?? null,
     active: user.active,
     mustChangePassword: Boolean(user.mustChangePassword),
     platformRole: user.platformRole ?? undefined,
@@ -380,6 +382,7 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
   const profileSchema = z.object({
     name: z.string().min(2).optional(),
     email: z.string().email().optional(),
+    phone: phoneUpdateField,
   });
 
   fastify.patch('/profile', {
@@ -392,6 +395,7 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
         properties: {
           name: { type: 'string', minLength: 2 },
           email: { type: 'string', format: 'email' },
+          phone: { type: 'string' },
         },
       },
       response: {
@@ -410,9 +414,10 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
     }
 
     const payload = profileSchema.parse(request.body);
-    const data: { name?: string; email?: string } = {};
+    const data: { name?: string; email?: string; phone?: string | null } = {};
     if (payload.name !== undefined) data.name = payload.name;
     if (payload.email !== undefined) data.email = payload.email.toLowerCase();
+    if (payload.phone !== undefined) data.phone = normalizePhone(payload.phone);
 
     if (data.email) {
       const conflict = await prisma.user.findFirst({
