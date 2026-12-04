@@ -58,7 +58,88 @@ function resolveApiBaseUrl(): string {
 
 export const API_BASE_URL = resolveApiBaseUrl();
 
+export const REFRESH_TOKEN_KEY = 'auth_refresh_token';
+const TOKEN_EXPIRY_KEY = 'auth_token_expires_at';
+// Refresh slightly early so a request never races the 15-minute access-token
+// expiry.
+const EXPIRY_SKEW_MS = 60 * 1000;
+
+let refreshInFlight: Promise<boolean> | null = null;
+
+export async function clearAuthTokens(): Promise<void> {
+  await SecureStore.deleteItemAsync(TOKEN_KEY);
+  await SecureStore.deleteItemAsync(REFRESH_TOKEN_KEY);
+  await SecureStore.deleteItemAsync(TOKEN_EXPIRY_KEY);
+}
+
+export async function storeAuthTokens(
+  accessToken: string,
+  refreshToken: string,
+  expiresInSeconds = 15 * 60,
+): Promise<void> {
+  await SecureStore.setItemAsync(TOKEN_KEY, accessToken);
+  await SecureStore.setItemAsync(REFRESH_TOKEN_KEY, refreshToken);
+  await SecureStore.setItemAsync(
+    TOKEN_EXPIRY_KEY,
+    String(Date.now() + expiresInSeconds * 1000),
+  );
+}
+
+// Exchanges the stored refresh token for a new token pair. The backend
+// rotates refresh tokens, so the new pair must always be persisted.
+// Deduplicated: concurrent callers share one in-flight refresh.
+export function refreshSession(): Promise<boolean> {
+  if (!refreshInFlight) {
+    refreshInFlight = (async () => {
+      const refreshToken = await SecureStore.getItemAsync(REFRESH_TOKEN_KEY);
+      const accessToken = await SecureStore.getItemAsync(TOKEN_KEY);
+      // Mock dev sessions and legacy sessions without a stored refresh token
+      // cannot be refreshed — leave them untouched.
+      if (!refreshToken || (accessToken ?? '').startsWith('mock-token-')) {
+        return false;
+      }
+      try {
+        const response = await fetch(`${API_BASE_URL}/api/auth/refresh`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ refreshToken }),
+        });
+        if (!response.ok) {
+          await clearAuthTokens();
+          return false;
+        }
+        const data = await response.json();
+        await storeAuthTokens(data.accessToken, data.refreshToken);
+        return true;
+      } catch {
+        return false;
+      }
+    })().finally(() => {
+      refreshInFlight = null;
+    });
+  }
+  return refreshInFlight;
+}
+
+// Proactively refreshes the access token when it is expired or about to
+// expire. Returns true when a usable access token exists afterwards.
+export async function ensureFreshAccessToken(): Promise<boolean> {
+  const token = await SecureStore.getItemAsync(TOKEN_KEY);
+  if (!token) return false;
+  if (token.startsWith('mock-token-')) return true;
+
+  const expiresAtRaw = await SecureStore.getItemAsync(TOKEN_EXPIRY_KEY);
+  const expiresAt = expiresAtRaw ? Number(expiresAtRaw) : null;
+  // No recorded expiry (session created before this feature): leave the token
+  // alone; a 401-retry in getCurrentUser covers that path.
+  if (expiresAt === null || Date.now() < expiresAt - EXPIRY_SKEW_MS) {
+    return true;
+  }
+  return refreshSession();
+}
+
 export async function getAuthHeaders(): Promise<HeadersInit> {
+  await ensureFreshAccessToken();
   const token = await SecureStore.getItemAsync(TOKEN_KEY);
   return {
     Authorization: `Bearer ${token}`,

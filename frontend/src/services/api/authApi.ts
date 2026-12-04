@@ -1,6 +1,6 @@
 import * as SecureStore from 'expo-secure-store';
 import { User } from '../../types/auth';
-import { API_BASE_URL, TOKEN_KEY, getAuthHeaders } from './client';
+import { API_BASE_URL, TOKEN_KEY, getAuthHeaders, storeAuthTokens, clearAuthTokens, refreshSession } from './client';
 const USE_MOCK_KEY = 'use_mock_auth';
 
 // Mock user data for development
@@ -10,6 +10,8 @@ const MOCK_USERS: { [key: string]: User } = {
     name: 'Admin User',
     email: 'admin@demo.com',
     phone: '+1111111111',
+    emailVerifiedAt: '2026-01-01T00:00:00.000Z',
+    phoneVerifiedAt: '2026-01-01T00:00:00.000Z',
     role: 'owner',
     shopId: 'shop-1',
     active: true,
@@ -30,6 +32,8 @@ const MOCK_USERS: { [key: string]: User } = {
     name: 'Store Owner',
     email: 'owner@demo.com',
     phone: '+1234567890',
+    emailVerifiedAt: '2026-01-01T00:00:00.000Z',
+    phoneVerifiedAt: '2026-01-01T00:00:00.000Z',
     role: 'owner',
     shopId: 'shop-1',
     active: true,
@@ -50,6 +54,8 @@ const MOCK_USERS: { [key: string]: User } = {
     name: 'Store Seller',
     email: 'seller@demo.com',
     phone: '+0987654321',
+    emailVerifiedAt: '2026-01-01T00:00:00.000Z',
+    phoneVerifiedAt: '2026-01-01T00:00:00.000Z',
     role: 'seller',
     shopId: 'shop-1',
     active: true,
@@ -89,6 +95,8 @@ interface BackendUser {
   name: string;
   email: string;
   phone?: string | null;
+  emailVerifiedAt?: string | null;
+  phoneVerifiedAt?: string | null;
   active: boolean;
   mustChangePassword?: boolean;
   platformRole?: 'SUPERADMIN' | null;
@@ -117,6 +125,8 @@ const convertBackendUser = (backendUser: BackendUser): User => {
     name: backendUser.name,
     email: backendUser.email,
     phone: backendUser.phone ?? '',
+    emailVerifiedAt: backendUser.emailVerifiedAt ?? null,
+    phoneVerifiedAt: backendUser.phoneVerifiedAt ?? null,
     // SUPERADMIN is a platform role, not a shop membership role — it must
     // never be coerced into owner/seller. Shop-less users get no shop role.
     role: isSuperAdmin
@@ -164,7 +174,7 @@ export const authApi = {
 
     const data = await response.json();
     const user = convertBackendUser(data.user);
-    await SecureStore.setItemAsync(TOKEN_KEY, data.accessToken);
+    await storeAuthTokens(data.accessToken, data.refreshToken);
     return { user, accessToken: data.accessToken, refreshToken: data.refreshToken };
   },
 
@@ -178,12 +188,13 @@ export const authApi = {
             'Authorization': `Bearer ${token}`,
             'Content-Type': 'application/json',
           },
+          body: '{}',
         });
       } catch (error) {
         console.error('Logout API call failed:', error);
       }
     }
-    await SecureStore.deleteItemAsync(TOKEN_KEY);
+    await clearAuthTokens();
     await SecureStore.deleteItemAsync('mock_user_id');
   },
 
@@ -205,13 +216,26 @@ export const authApi = {
 
     // A real (non-mock) token always resolves against the backend, even if
     // the mock-auth flag is still enabled from earlier development.
-    const response = await fetch(`${API_BASE_URL}/api/auth/me`, {
+    let response = await fetch(`${API_BASE_URL}/api/auth/me`, {
       method: 'GET',
       headers: {
         'Authorization': `Bearer ${token}`,
         'Content-Type': 'application/json',
       },
     });
+
+    // Access tokens live 15 minutes — silently rotate via the refresh token
+    // once, then retry. Sessions without a usable refresh token still fail.
+    if (response.status === 401 && (await refreshSession())) {
+      const freshToken = await SecureStore.getItemAsync(TOKEN_KEY);
+      response = await fetch(`${API_BASE_URL}/api/auth/me`, {
+        method: 'GET',
+        headers: {
+          'Authorization': `Bearer ${freshToken}`,
+          'Content-Type': 'application/json',
+        },
+      });
+    }
 
     if (!response.ok) {
       const error = await response.json();
@@ -245,6 +269,35 @@ export const authApi = {
     if (!response.ok) {
       const error = await response.json().catch(() => ({}));
       throw new Error(error.message || 'Failed to update profile');
+    }
+
+    const body = await response.json();
+    return convertBackendUser(body.user);
+  },
+
+  async requestVerification(type: 'email' | 'phone'): Promise<void> {
+    const response = await fetch(`${API_BASE_URL}/api/auth/verification/${type}/request`, {
+      method: 'POST',
+      headers: await getAuthHeaders(),
+      body: '{}',
+    });
+
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}));
+      throw new Error(error.message || 'Failed to send verification code');
+    }
+  },
+
+  async confirmVerification(type: 'email' | 'phone', code: string): Promise<User> {
+    const response = await fetch(`${API_BASE_URL}/api/auth/verification/${type}/confirm`, {
+      method: 'POST',
+      headers: await getAuthHeaders(),
+      body: JSON.stringify({ code }),
+    });
+
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}));
+      throw new Error(error.message || 'Verification failed');
     }
 
     const body = await response.json();
