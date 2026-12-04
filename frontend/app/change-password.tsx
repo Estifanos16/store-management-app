@@ -50,8 +50,12 @@ export default function ChangePasswordScreen() {
       await refreshUser();
       // SUPERADMIN has no shop memberships — send them to the platform
       // admin interface instead of the shop tabs.
-      const target =
-        user?.platformRole === 'SUPERADMIN' || user?.role === 'superadmin'
+      const verified = Boolean(
+        user?.emailVerifiedAt && user?.phone && user?.phoneVerifiedAt,
+      );
+      const target = !verified
+        ? '/verify'
+        : user?.platformRole === 'SUPERADMIN' || user?.role === 'superadmin'
           ? '/admin/overview'
           : '/(tabs)';
       Alert.alert('Password updated', 'Your password has been changed.', [

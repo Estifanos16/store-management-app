@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   View,
   Text,
@@ -30,6 +30,72 @@ export default function ProfileScreen() {
   const [email, setEmail] = useState(user?.email ?? '');
   const [phone, setPhone] = useState(user?.phone ?? '');
   const [isSaving, setIsSaving] = useState(false);
+
+  // Re-sync the form whenever the authenticated user record changes (initial
+  // hydration, post-verification refresh, etc.) so a saved phone number is
+  // never displayed as empty — and never overwritten by a stale blank value.
+  // Adjust-state-during-render pattern (React docs) instead of an effect.
+  const [syncedUser, setSyncedUser] = useState({
+    id: user?.id,
+    name: user?.name,
+    email: user?.email,
+    phone: user?.phone,
+  });
+  if (
+    syncedUser.id !== user?.id ||
+    syncedUser.name !== user?.name ||
+    syncedUser.email !== user?.email ||
+    syncedUser.phone !== user?.phone
+  ) {
+    setSyncedUser({ id: user?.id, name: user?.name, email: user?.email, phone: user?.phone });
+    setName(user?.name ?? '');
+    setEmail(user?.email ?? '');
+    setPhone(user?.phone ?? '');
+  }
+  const [verifyTarget, setVerifyTarget] = useState<'email' | 'phone' | null>(null);
+  const [otpCode, setOtpCode] = useState('');
+  const [isVerifying, setIsVerifying] = useState(false);
+  const [resendIn, setResendIn] = useState(0);
+
+  useEffect(() => {
+    if (resendIn <= 0) return;
+    const t = setInterval(() => setResendIn((s) => s - 1), 1000);
+    return () => clearInterval(t);
+  }, [resendIn]);
+
+  const startVerification = async (type: 'email' | 'phone') => {
+    setIsVerifying(true);
+    try {
+      await authApi.requestVerification(type);
+      setVerifyTarget(type);
+      setOtpCode('');
+      setResendIn(60);
+      Alert.alert('Code sent', `A verification code was sent to your ${type === 'email' ? 'email' : 'phone number'}.`);
+    } catch (error) {
+      Alert.alert('Error', error instanceof Error ? error.message : 'Failed to send code');
+    } finally {
+      setIsVerifying(false);
+    }
+  };
+
+  const confirmVerification = async () => {
+    if (!verifyTarget || !/^\d{6}$/.test(otpCode)) {
+      Alert.alert('Invalid code', 'Enter the 6-digit code.');
+      return;
+    }
+    setIsVerifying(true);
+    try {
+      await authApi.confirmVerification(verifyTarget, otpCode);
+      await refreshUser();
+      setVerifyTarget(null);
+      setOtpCode('');
+      Alert.alert('Verified', `${verifyTarget === 'email' ? 'Email' : 'Phone number'} verified successfully.`);
+    } catch (error) {
+      Alert.alert('Verification failed', error instanceof Error ? error.message : 'Invalid code');
+    } finally {
+      setIsVerifying(false);
+    }
+  };
 
   const handleSave = async () => {
     if (!name.trim()) {
@@ -105,6 +171,74 @@ export default function ProfileScreen() {
             autoCorrect={false}
             keyboardType="phone-pad"
           />
+
+          <Text style={[styles.hint, { color: colors.textSecondary, marginTop: -4 }]}>
+            Save your profile before verifying contact details.
+          </Text>
+
+          {(['email', 'phone'] as const).map((type) => {
+            const value = type === 'email' ? user?.email : user?.phone;
+            const verifiedAt = type === 'email' ? user?.emailVerifiedAt : user?.phoneVerifiedAt;
+            const hasValue = Boolean(value);
+            return (
+              <View key={type} style={[styles.verifyRow, { borderBottomColor: colors.border }]}>
+                <View style={styles.verifyInfo}>
+                  <Text style={[styles.verifyLabel, { color: colors.text }]}>
+                    {type === 'email' ? 'Email' : 'Phone'} verification
+                  </Text>
+                  <Text style={[styles.verifyStatus, { color: verifiedAt ? '#2e7d32' : colors.textSecondary }]}>
+                    {!hasValue
+                      ? 'No contact info saved'
+                      : verifiedAt
+                        ? `Verified${verifiedAt ? ` on ${new Date(verifiedAt).toLocaleDateString()}` : ''}`
+                        : 'Not verified'}
+                  </Text>
+                </View>
+                {hasValue && !verifiedAt && verifyTarget !== type && (
+                  <TouchableOpacity
+                    style={[styles.verifyButton, { borderColor: colors.primary }]}
+                    onPress={() => startVerification(type)}
+                    disabled={isVerifying}
+                  >
+                    <Text style={[styles.verifyButtonText, { color: colors.primary }]}>Verify</Text>
+                  </TouchableOpacity>
+                )}
+              </View>
+            );
+          })}
+
+          {verifyTarget && (
+            <View style={[styles.otpCard, { backgroundColor: colors.background, borderColor: colors.border }]}>
+              <Text style={[styles.otpTitle, { color: colors.text }]}>
+                Enter the 6-digit code sent to your {verifyTarget === 'email' ? 'email' : 'phone number'}
+              </Text>
+              <TextInput
+                style={[styles.input, styles.otpInput, { backgroundColor: colors.card, borderColor: colors.border, color: colors.text }]}
+                value={otpCode}
+                onChangeText={(t) => setOtpCode(t.replace(/\D/g, '').slice(0, 6))}
+                keyboardType="number-pad"
+                maxLength={6}
+                placeholder="000000"
+                placeholderTextColor={colors.textSecondary}
+              />
+              <TouchableOpacity
+                style={[styles.button, { backgroundColor: colors.primary }, isVerifying && { opacity: 0.6 }]}
+                onPress={confirmVerification}
+                disabled={isVerifying}
+              >
+                {isVerifying ? <ActivityIndicator color="#fff" /> : <Text style={styles.buttonText}>Confirm Code</Text>}
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => startVerification(verifyTarget)}
+                disabled={resendIn > 0 || isVerifying}
+                style={styles.resendRow}
+              >
+                <Text style={[styles.resendText, { color: resendIn > 0 ? colors.textSecondary : colors.primary }]}>
+                  {resendIn > 0 ? `Resend code in ${resendIn}s` : 'Resend code'}
+                </Text>
+              </TouchableOpacity>
+            </View>
+          )}
 
           <View style={[styles.infoRow, { borderBottomColor: colors.border }]}>
             <SymbolView
@@ -188,6 +322,33 @@ const styles = StyleSheet.create({
   },
   infoLabel: { fontSize: 14, marginLeft: 12, flex: 1 },
   infoValue: { fontSize: 15, fontWeight: '600' },
+  verifyRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 12,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  verifyInfo: { flex: 1 },
+  verifyLabel: { fontSize: 14, fontWeight: '600' },
+  verifyStatus: { fontSize: 13, marginTop: 2 },
+  verifyButton: {
+    borderWidth: 1,
+    borderRadius: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+  },
+  verifyButtonText: { fontSize: 13, fontWeight: '700' },
+  otpCard: {
+    borderWidth: 1,
+    borderRadius: 12,
+    padding: 16,
+    marginTop: 12,
+    marginBottom: 4,
+  },
+  otpTitle: { fontSize: 14, fontWeight: '600', marginBottom: 12, lineHeight: 19 },
+  otpInput: { textAlign: 'center', fontSize: 22, letterSpacing: 8, marginBottom: 12 },
+  resendRow: { alignItems: 'center', marginTop: 12, paddingVertical: 4 },
+  resendText: { fontSize: 14, fontWeight: '600' },
   hint: { fontSize: 12, marginTop: 12, lineHeight: 17 },
   button: {
     borderRadius: 12,

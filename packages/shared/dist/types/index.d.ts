@@ -17,6 +17,8 @@ export interface User {
     name: string;
     email?: string;
     phone?: string;
+    emailVerifiedAt?: string | null;
+    phoneVerifiedAt?: string | null;
     role: UserRole;
     shopId: string;
     active: boolean;

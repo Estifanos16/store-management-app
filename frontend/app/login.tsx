@@ -46,8 +46,13 @@ export default function LoginScreen() {
         {
           text: 'OK',
           onPress: () => {
+            const verified = Boolean(
+              response.user.emailVerifiedAt && response.user.phone && response.user.phoneVerifiedAt,
+            );
             if (response.user.mustChangePassword) {
               router.replace('/change-password');
+            } else if (!verified) {
+              router.replace('/verify');
             } else if (response.user.platformRole === 'SUPERADMIN' || response.user.role === 'superadmin') {
               router.replace('/admin/overview');
             } else {
