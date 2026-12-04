@@ -87,6 +87,9 @@ export async function buildServer() {
         id: user.id,
         name: user.name,
         email: user.email,
+        phone: user.phone ?? null,
+        emailVerifiedAt: user.emailVerifiedAt ?? null,
+        phoneVerifiedAt: user.phoneVerifiedAt ?? null,
         mustChangePassword,
         platformRole: (user as any).platformRole ?? undefined,
         memberships: user.memberships.map((membership: any) => ({
@@ -106,9 +109,28 @@ export async function buildServer() {
           path === '/api/auth/me' ||
           path === '/api/auth/logout' ||
           path === '/api/auth/change-password' ||
-          path === '/api/auth/profile';
+          path === '/api/auth/profile' ||
+          path.startsWith('/api/auth/verification/');
         if (!allowed) {
           throw httpError(403, 'You must change your temporary password before continuing.');
+        }
+      }
+
+      // Mandatory contact verification: every role must verify BOTH email and
+      // phone (a saved phone number is required before it can be verified).
+      // Only the endpoints needed to complete verification stay reachable.
+      const verified =
+        Boolean(user.emailVerifiedAt) && Boolean(user.phone) && Boolean(user.phoneVerifiedAt);
+      if (!verified) {
+        const path = request.url.split('?')[0];
+        const allowed =
+          path === '/api/auth/me' ||
+          path === '/api/auth/logout' ||
+          path === '/api/auth/change-password' ||
+          path === '/api/auth/profile' ||
+          path.startsWith('/api/auth/verification/');
+        if (!allowed) {
+          throw httpError(403, 'Email and phone verification is required before continuing.');
         }
       }
     } catch (error) {

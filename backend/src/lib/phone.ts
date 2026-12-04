@@ -10,12 +10,12 @@ export const phoneField = z
   .regex(ET_PHONE_REGEX, 'Enter a valid Ethiopian phone number (e.g. 0912345678 or +251911234567).')
   .optional();
 
-// Profile updates allow clearing the number: empty string becomes null.
+// Profile updates allow clearing the number: empty string or null becomes null.
 export const phoneUpdateField = z
   .string()
   .trim()
   .refine((v) => v === '' || ET_PHONE_REGEX.test(v), 'Enter a valid Ethiopian phone number (e.g. 0912345678 or +251911234567).')
-  .optional();
+  .nullish();
 
 export const normalizePhone = (phone?: string | null): string | null => {
   if (!phone) return null;

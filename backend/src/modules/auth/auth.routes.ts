@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import * as argon2 from 'argon2';
 import prisma from '../../lib/prisma.js';
 import { phoneUpdateField, normalizePhone } from '../../lib/phone.js';
+import { requestOtp, confirmOtp } from '../../lib/otp.js';
 
 const registerSchema = z.object({
   name: z.string().min(2),
@@ -30,6 +31,8 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
     name: user.name,
     email: user.email,
     phone: user.phone ?? null,
+    emailVerifiedAt: user.emailVerifiedAt ?? null,
+    phoneVerifiedAt: user.phoneVerifiedAt ?? null,
     active: user.active,
     mustChangePassword: Boolean(user.mustChangePassword),
     platformRole: user.platformRole ?? undefined,
@@ -291,7 +294,7 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
       summary: 'Get current user profile',
       description: 'Returns the authenticated user and active shop memberships.',
       response: {
-        200: { type: 'object', properties: { id: { type: 'string' }, name: { type: 'string' }, email: { type: 'string' }, active: { type: 'boolean' }, mustChangePassword: { type: 'boolean' }, platformRole: { type: 'string' }, memberships: { type: 'array' } } },
+        200: { type: 'object', additionalProperties: true, properties: { id: { type: 'string' }, name: { type: 'string' }, email: { type: 'string' }, phone: { type: ['string', 'null'] }, emailVerifiedAt: { type: ['string', 'null'] }, phoneVerifiedAt: { type: ['string', 'null'] }, active: { type: 'boolean' }, mustChangePassword: { type: 'boolean' }, platformRole: { type: 'string' }, memberships: { type: 'array' } } },
         401: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
         404: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
       },
@@ -414,10 +417,23 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
     }
 
     const payload = profileSchema.parse(request.body);
-    const data: { name?: string; email?: string; phone?: string | null } = {};
+    const current = await prisma.user.findUnique({ where: { id: requestUser.id } });
+    if (!current) {
+      reply.code(401).send({ error: 'Unauthorized', message: 'Authentication required.' });
+      return;
+    }
+    const data: { name?: string; email?: string; phone?: string | null; emailVerifiedAt?: Date | null; phoneVerifiedAt?: Date | null } = {};
     if (payload.name !== undefined) data.name = payload.name;
-    if (payload.email !== undefined) data.email = payload.email.toLowerCase();
-    if (payload.phone !== undefined) data.phone = normalizePhone(payload.phone);
+    if (payload.email !== undefined) {
+      const email = payload.email.toLowerCase();
+      data.email = email;
+      if (email !== current.email) data.emailVerifiedAt = null;
+    }
+    if (payload.phone !== undefined) {
+      const phone = normalizePhone(payload.phone);
+      data.phone = phone;
+      if (phone !== current.phone) data.phoneVerifiedAt = null;
+    }
 
     if (data.email) {
       const conflict = await prisma.user.findFirst({
@@ -437,6 +453,98 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
 
     reply.send({ user: serializeUser(user) });
   });
+
+  const confirmSchema = z.object({ code: z.string().regex(/^\d{6}$/) });
+
+  const verificationRoutes: Record<'EMAIL' | 'PHONE', { request: string; confirm: string; field: 'email' | 'phone'; verifiedField: 'emailVerifiedAt' | 'phoneVerifiedAt' }> = {
+    EMAIL: { request: '/verification/email/request', confirm: '/verification/email/confirm', field: 'email', verifiedField: 'emailVerifiedAt' },
+    PHONE: { request: '/verification/phone/request', confirm: '/verification/phone/confirm', field: 'phone', verifiedField: 'phoneVerifiedAt' },
+  };
+
+  for (const [type, routes] of Object.entries(verificationRoutes) as [ 'EMAIL' | 'PHONE', (typeof verificationRoutes)['EMAIL'] ][]) {
+    fastify.post(routes.request, {
+      schema: {
+        tags: ['Auth'],
+        summary: `Request ${type.toLowerCase()} verification code`,
+        response: {
+          200: { type: 'object', properties: { success: { type: 'boolean' }, message: { type: 'string' } } },
+          400: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
+          401: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
+          429: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
+          500: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
+        },
+      },
+    }, async (request, reply) => {
+      await fastify.requireAuth(request, reply);
+      const requestUser = (request as any).user as any;
+      if (!requestUser) {
+        reply.code(401).send({ error: 'Unauthorized', message: 'Authentication required.' });
+        return;
+      }
+      const user = await prisma.user.findUnique({ where: { id: requestUser.id } });
+      if (!user) {
+        reply.code(401).send({ error: 'Unauthorized', message: 'Authentication required.' });
+        return;
+      }
+      const destination = user[routes.field];
+      if (!destination) {
+        reply.code(400).send({ error: 'Bad Request', message: `${type === 'EMAIL' ? 'Email' : 'Phone number'} is not set on this account.` });
+        return;
+      }
+      try {
+        await requestOtp(user.id, type, destination);
+      } catch (err: any) {
+        const isRate = /wait|Too many/.test(err.message);
+        reply.code(isRate ? 429 : 500).send({ error: isRate ? 'Too Many Requests' : 'Internal Server Error', message: err.message });
+        return;
+      }
+      reply.send({ success: true, message: `Verification code sent to your ${type === 'EMAIL' ? 'email' : 'phone number'}.` });
+    });
+
+    fastify.post(routes.confirm, {
+      schema: {
+        tags: ['Auth'],
+        summary: `Confirm ${type.toLowerCase()} verification code`,
+        body: {
+          type: 'object',
+          required: ['code'],
+          properties: { code: { type: 'string', pattern: '^\\d{6}$' } },
+        },
+        response: {
+          200: { type: 'object', properties: { success: { type: 'boolean' }, user: { type: 'object', additionalProperties: true } } },
+          400: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
+          401: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
+          429: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
+        },
+      },
+    }, async (request, reply) => {
+      await fastify.requireAuth(request, reply);
+      const requestUser = (request as any).user as any;
+      if (!requestUser) {
+        reply.code(401).send({ error: 'Unauthorized', message: 'Authentication required.' });
+        return;
+      }
+      const payload = confirmSchema.parse(request.body);
+      const user = await prisma.user.findUnique({ where: { id: requestUser.id } });
+      if (!user) {
+        reply.code(401).send({ error: 'Unauthorized', message: 'Authentication required.' });
+        return;
+      }
+      try {
+        await confirmOtp(user.id, type, payload.code, user[routes.field]);
+      } catch (err: any) {
+        const isRate = /Too many/.test(err.message);
+        reply.code(isRate ? 429 : 400).send({ error: isRate ? 'Too Many Requests' : 'Bad Request', message: err.message });
+        return;
+      }
+      const updated = await prisma.user.update({
+        where: { id: user.id },
+        data: { [routes.verifiedField]: new Date() },
+        include: { memberships: { where: { active: true }, include: { shop: true } } },
+      });
+      reply.send({ success: true, user: serializeUser(updated) });
+    });
+  }
 };
 
 export default authRoutes;

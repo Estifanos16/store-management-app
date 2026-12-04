@@ -75,6 +75,8 @@ model User {
   name         String
   email        String          @unique
   phone        String?
+  emailVerifiedAt DateTime?
+  phoneVerifiedAt DateTime?
   passwordHash        String
   active              Boolean         @default(true)
   mustChangePassword  Boolean         @default(false)
@@ -85,6 +87,7 @@ model User {
   memberships     UserShopAccess[]
   createdMemberships UserShopAccess[] @relation("MembershipCreatedBy")
   refreshTokens   RefreshToken[]
+  verificationCodes VerificationCode[]
   createdItems    Item[]           @relation("ItemCreatedBy")
   sales           Sale[]           @relation("SaleSeller")
   returns         ReturnRecord[]   @relation("ReturnCreatedBy")
@@ -108,6 +111,28 @@ model UserShopAccess {
 
   @@unique([userId, shopId])
   @@index([shopId, role])
+}
+
+enum VerificationType {
+  EMAIL
+  PHONE
+}
+
+model VerificationCode {
+  id           String            @id @default(cuid())
+  userId       String
+  type         VerificationType
+  destination  String
+  codeHash     String
+  expiresAt    DateTime
+  attemptCount Int               @default(0)
+  usedAt       DateTime?
+  createdAt    DateTime          @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, type])
+  @@index([expiresAt])
 }
 
 model RefreshToken {

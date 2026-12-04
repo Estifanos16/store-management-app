@@ -60,6 +60,9 @@ vi.mock('../src/lib/prisma.js', () => {
           name: 'Owner',
           email: 'owner@shop.com',
           active: true,
+  phone: '0911000000',
+  emailVerifiedAt: new Date('2026-01-01'),
+  phoneVerifiedAt: new Date('2026-01-01'),
           memberships: [
             {
               shopId: 'shop-1',
