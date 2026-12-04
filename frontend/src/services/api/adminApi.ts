@@ -215,6 +215,7 @@ export const adminApi = {
     const response = await fetch(`${API_BASE_URL}/api/admin/shops/${shopId}/members/${membershipId}`, {
       method: 'DELETE',
       headers: await getAuthHeaders(),
+      body: '{}',
     });
     if (!response.ok) await parseError(response, 'Failed to remove member');
   },

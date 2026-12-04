@@ -104,6 +104,7 @@ export const teamApi = {
     const response = await fetch(`${API_BASE_URL}/api/shops/${shopId}/team/${userId}`, {
       method: 'DELETE',
       headers: await getAuthHeaders(),
+      body: '{}',
     });
     if (!response.ok) await parseError(response, 'Failed to remove member');
   },
