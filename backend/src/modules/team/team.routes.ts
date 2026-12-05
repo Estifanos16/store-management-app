@@ -78,9 +78,9 @@ const teamRoutes: FastifyPluginAsync = async (fastify) => {
       },
       response: {
         200: { type: 'object', properties: { members: { type: 'array' } } },
-        400: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
-        401: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
-        403: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
+        400: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' }, code: { type: 'string' } } },
+        401: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' }, code: { type: 'string' } } },
+        403: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' }, code: { type: 'string' } } },
       },
     },
   }, async (request, reply) => {
@@ -151,11 +151,11 @@ const teamRoutes: FastifyPluginAsync = async (fastify) => {
       },
       response: {
         201: { type: 'object', properties: { member: { type: 'object', additionalProperties: true } } },
-        400: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
-        401: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
-        403: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
-        404: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
-        409: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
+        400: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' }, code: { type: 'string' } } },
+        401: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' }, code: { type: 'string' } } },
+        403: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' }, code: { type: 'string' } } },
+        404: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' }, code: { type: 'string' } } },
+        409: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' }, code: { type: 'string' } } },
       },
     },
   }, async (request, reply) => {
@@ -229,11 +229,11 @@ const teamRoutes: FastifyPluginAsync = async (fastify) => {
       },
       response: {
         200: { type: 'object', properties: { member: { type: 'object', additionalProperties: true } } },
-        400: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
-        401: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
-        403: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
-        404: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
-        409: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
+        400: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' }, code: { type: 'string' } } },
+        401: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' }, code: { type: 'string' } } },
+        403: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' }, code: { type: 'string' } } },
+        404: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' }, code: { type: 'string' } } },
+        409: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' }, code: { type: 'string' } } },
       },
     },
   }, async (request, reply) => {
@@ -267,18 +267,14 @@ const teamRoutes: FastifyPluginAsync = async (fastify) => {
       await prisma.user.update({ where: { id: params.userId }, data: { name: payload.name } });
     }
 
-    // Sellers are single-shop accounts: toggling the membership also toggles
-    // the user record so deactivated sellers cannot log in or call APIs.
+    // Membership deactivation is shop-scoped only: User.active belongs
+    // exclusively to account-level suspension (Super Admin). A seller who
+    // belongs to other shops keeps their account active and their other
+    // memberships untouched.
     if (payload.active !== undefined) {
-      await prisma.$transaction(async (tx: any) => {
-        await tx.userShopAccess.update({
-          where: { id: membership.id },
-          data: { active: payload.active },
-        });
-        await tx.user.update({
-          where: { id: params.userId },
-          data: { active: payload.active },
-        });
+      await prisma.userShopAccess.update({
+        where: { id: membership.id },
+        data: { active: payload.active },
       });
     }
 
@@ -318,9 +314,9 @@ const teamRoutes: FastifyPluginAsync = async (fastify) => {
       },
       response: {
         200: { type: 'object', properties: { candidates: { type: 'array' } } },
-        400: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
-        401: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
-        403: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
+        400: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' }, code: { type: 'string' } } },
+        401: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' }, code: { type: 'string' } } },
+        403: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' }, code: { type: 'string' } } },
       },
     },
   }, async (request, reply) => {
@@ -378,11 +374,11 @@ const teamRoutes: FastifyPluginAsync = async (fastify) => {
       },
       response: {
         201: { type: 'object', properties: { member: { type: 'object', additionalProperties: true } } },
-        400: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
-        401: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
-        403: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
-        404: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
-        409: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
+        400: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' }, code: { type: 'string' } } },
+        401: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' }, code: { type: 'string' } } },
+        403: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' }, code: { type: 'string' } } },
+        404: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' }, code: { type: 'string' } } },
+        409: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' }, code: { type: 'string' } } },
       },
     },
   }, async (request, reply) => {
@@ -474,11 +470,11 @@ const teamRoutes: FastifyPluginAsync = async (fastify) => {
       },
       response: {
         201: { type: 'object', properties: { member: { type: 'object', additionalProperties: true } } },
-        400: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
-        401: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
-        403: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
-        404: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
-        409: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
+        400: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' }, code: { type: 'string' } } },
+        401: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' }, code: { type: 'string' } } },
+        403: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' }, code: { type: 'string' } } },
+        404: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' }, code: { type: 'string' } } },
+        409: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' }, code: { type: 'string' } } },
       },
     },
   }, async (request, reply) => {
@@ -564,10 +560,10 @@ const teamRoutes: FastifyPluginAsync = async (fastify) => {
       },
       response: {
         200: { type: 'object', properties: { removed: { type: 'boolean' } } },
-        400: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
-        401: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
-        403: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
-        404: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
+        400: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' }, code: { type: 'string' } } },
+        401: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' }, code: { type: 'string' } } },
+        403: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' }, code: { type: 'string' } } },
+        404: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' }, code: { type: 'string' } } },
       },
     },
   }, async (request, reply) => {
