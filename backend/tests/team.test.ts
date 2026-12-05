@@ -60,6 +60,14 @@ const sellerUser = {
       active: true,
       shop: { id: 'shop-1', name: 'Shop', currency: 'ETB' },
     },
+    // Multi-shop membership: deactivating the seller in shop-1 must leave
+    // this membership — and the user account — untouched.
+    {
+      shopId: 'shop-2',
+      role: 'SELLER',
+      active: true,
+      shop: { id: 'shop-2', name: 'Shop Two', currency: 'ETB' },
+    },
   ],
 };
 
@@ -519,7 +527,10 @@ describe('Seller account management, first login, and shop isolation', () => {
     });
     expect(deactivate.statusCode).toBe(200);
     expect(state.membershipUpdates.some((u) => u.data.active === false)).toBe(true);
-    expect(state.userUpdates.some((u) => u.data.active === false)).toBe(true);
+    // Membership deactivation must NOT touch User.active — that flag belongs
+    // exclusively to account-level suspension.
+    expect(state.userUpdates.some((u) => u.data.active !== undefined)).toBe(false);
+    expect(sellerUser.active).toBe(true);
 
     const reactivate = await app.inject({
       method: 'PATCH',
@@ -530,6 +541,69 @@ describe('Seller account management, first login, and shop isolation', () => {
     expect(reactivate.statusCode).toBe(200);
     expect(sellerMembership.active).toBe(true);
     expect(sellerUser.active).toBe(true);
+    expect(sellerUser.memberships[1].active).toBe(true);
+  });
+
+  it('keeps a multi-shop seller\'s account and other memberships active after shop-level deactivation', async () => {
+    state.membershipUpdates.length = 0;
+    state.userUpdates.length = 0;
+    sellerUser.mustChangePassword = false;
+    // Earlier tests rotate the password hash — reset it for the login check.
+    sellerUser.passwordHash = await argon2.hash('InitPass123');
+
+    const deactivate = await app.inject({
+      method: 'PATCH',
+      url: '/api/shops/shop-1/team/user-seller',
+      headers: headers(ownerToken),
+      payload: { active: false },
+    });
+    expect(deactivate.statusCode).toBe(200);
+
+    // Only the shop-1 membership record changed; User.active untouched.
+    expect(state.membershipUpdates).toHaveLength(1);
+    expect(state.membershipUpdates[0].where.id).toBe('mem-1');
+    expect(state.membershipUpdates[0].data).toEqual({ active: false });
+    expect(state.userUpdates.some((u) => u.data.active !== undefined)).toBe(false);
+    expect(sellerUser.active).toBe(true);
+
+    // Mirror the membership state into the user fixture (the mock tracks the
+    // membership record separately) so authz sees the deactivation.
+    sellerUser.memberships[0].active = false;
+
+    // The seller can still log in — account suspension was not triggered.
+    const login = await app.inject({
+      method: 'POST',
+      url: '/api/auth/login',
+      headers: headers(),
+      payload: { email: 'seller@shop.com', password: 'InitPass123' },
+    });
+    expect(login.statusCode).toBe(200);
+    expect(login.json().user.active).toBe(true);
+
+    // Shop-1 access is denied (membership inactive), Shop-2 still works.
+    const shop1 = await app.inject({
+      method: 'GET',
+      url: '/api/shops/shop-1',
+      headers: headers(sellerToken),
+    });
+    expect(shop1.statusCode).toBe(403);
+
+    const shop2 = await app.inject({
+      method: 'GET',
+      url: '/api/shops/shop-2',
+      headers: headers(sellerToken),
+    });
+    expect(shop2.statusCode).toBe(200);
+
+    // Restore fixture state for subsequent tests.
+    sellerUser.memberships[0].active = true;
+    sellerMembership.active = true;
+    await app.inject({
+      method: 'PATCH',
+      url: '/api/shops/shop-1/team/user-seller',
+      headers: headers(ownerToken),
+      payload: { active: true },
+    });
   });
 
   it('prevents owners from modifying non-seller members through the team endpoint', async () => {
@@ -543,23 +617,35 @@ describe('Seller account management, first login, and shop isolation', () => {
     expect(response.statusCode).toBe(404);
   });
 
-  it('rejects inactive sellers at login and on protected endpoints', async () => {
+  it('rejects inactive sellers on protected endpoints while allowing session read', async () => {
     inactiveSellerUser.active = false;
 
+    // Suspended accounts may authenticate so the client can show the
+    // account-suspended screen; requireAuth then denies every API except
+    // /me and logout.
     const login = await app.inject({
       method: 'POST',
       url: '/api/auth/login',
       headers: headers(),
       payload: { email: 'inactive@shop.com', password: 'InitPass123' },
     });
-    expect(login.statusCode).toBe(401);
+    expect(login.statusCode).toBe(200);
+    expect(login.json().user.active).toBe(false);
+
+    const me = await app.inject({
+      method: 'GET',
+      url: '/api/auth/me',
+      headers: headers(inactiveToken),
+    });
+    expect(me.statusCode).toBe(200);
 
     const api = await app.inject({
       method: 'GET',
       url: '/api/returns/eligible-items?shopId=shop-1',
       headers: headers(inactiveToken),
     });
-    expect(api.statusCode).toBe(401);
+    expect(api.statusCode).toBe(403);
+    expect(api.json().code).toBe('USER_SUSPENDED');
   });
 
   it('keeps existing owner login working', async () => {

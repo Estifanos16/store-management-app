@@ -101,8 +101,8 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
       },
       response: {
         201: { type: 'object', properties: { accessToken: { type: 'string' }, refreshToken: { type: 'string' }, user: { type: 'object', additionalProperties: true } } },
-        400: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
-        409: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
+        400: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' }, code: { type: 'string' } } },
+        409: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' }, code: { type: 'string' } } },
       },
     },
   }, async (request, reply) => {
@@ -165,8 +165,8 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
       },
       response: {
         200: { type: 'object', properties: { accessToken: { type: 'string' }, refreshToken: { type: 'string' }, user: { type: 'object', additionalProperties: true } } },
-        401: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
-        403: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
+        401: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' }, code: { type: 'string' } } },
+        403: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' }, code: { type: 'string' } } },
       },
     },
   }, async (request, reply) => {
@@ -181,7 +181,10 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
       },
     });
 
-    if (!user || !user.active || !(await argon2.verify(user.passwordHash, body.password))) {
+    // Suspended accounts may still authenticate so the client can render an
+    // account-suspended screen; requireAuth denies every API except /me and
+    // logout for them.
+    if (!user || !(await argon2.verify(user.passwordHash, body.password))) {
       reply.code(401).send({ error: 'Unauthorized', message: 'Invalid credentials.' });
       return;
     }
@@ -212,7 +215,7 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
       },
       response: {
         200: { type: 'object', properties: { accessToken: { type: 'string' }, refreshToken: { type: 'string' } } },
-        401: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
+        401: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' }, code: { type: 'string' } } },
       },
     },
   }, async (request, reply) => {
@@ -257,7 +260,7 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
       },
       response: {
         200: { type: 'object', properties: { success: { type: 'boolean' }, message: { type: 'string' } } },
-        401: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
+        401: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' }, code: { type: 'string' } } },
       },
     },
   }, async (request, reply) => {
@@ -295,8 +298,8 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
       description: 'Returns the authenticated user and active shop memberships.',
       response: {
         200: { type: 'object', additionalProperties: true, properties: { id: { type: 'string' }, name: { type: 'string' }, email: { type: 'string' }, phone: { type: ['string', 'null'] }, emailVerifiedAt: { type: ['string', 'null'] }, phoneVerifiedAt: { type: ['string', 'null'] }, active: { type: 'boolean' }, mustChangePassword: { type: 'boolean' }, platformRole: { type: 'string' }, memberships: { type: 'array' } } },
-        401: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
-        404: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
+        401: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' }, code: { type: 'string' } } },
+        404: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' }, code: { type: 'string' } } },
       },
     },
   }, async (request, reply) => {
@@ -342,8 +345,8 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
       },
       response: {
         200: { type: 'object', properties: { success: { type: 'boolean' }, message: { type: 'string' } } },
-        400: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
-        401: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
+        400: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' }, code: { type: 'string' } } },
+        401: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' }, code: { type: 'string' } } },
       },
     },
   }, async (request, reply) => {
@@ -403,9 +406,9 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
       },
       response: {
         200: { type: 'object', properties: { user: { type: 'object', additionalProperties: true } } },
-        400: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
-        401: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
-        409: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
+        400: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' }, code: { type: 'string' } } },
+        401: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' }, code: { type: 'string' } } },
+        409: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' }, code: { type: 'string' } } },
       },
     },
   }, async (request, reply) => {
@@ -468,10 +471,10 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
         summary: `Request ${type.toLowerCase()} verification code`,
         response: {
           200: { type: 'object', properties: { success: { type: 'boolean' }, message: { type: 'string' } } },
-          400: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
-          401: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
-          429: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
-          500: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
+          400: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' }, code: { type: 'string' } } },
+          401: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' }, code: { type: 'string' } } },
+          429: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' }, code: { type: 'string' } } },
+          500: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' }, code: { type: 'string' } } },
         },
       },
     }, async (request, reply) => {
@@ -512,9 +515,9 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
         },
         response: {
           200: { type: 'object', properties: { success: { type: 'boolean' }, user: { type: 'object', additionalProperties: true } } },
-          400: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
-          401: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
-          429: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
+          400: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' }, code: { type: 'string' } } },
+          401: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' }, code: { type: 'string' } } },
+          429: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' }, code: { type: 'string' } } },
         },
       },
     }, async (request, reply) => {

@@ -47,8 +47,8 @@ const getRequestUser = (request: FastifyRequest) => (request as any).user as Aut
 
 // Auth guards must throw (not reply.send) so route handlers stop executing.
 // The global error handler converts statusCode into the proper HTTP response.
-const httpError = (statusCode: number, message: string) =>
-  Object.assign(new Error(message), { statusCode });
+const httpError = (statusCode: number, message: string, code?: string) =>
+  Object.assign(new Error(message), { statusCode, ...(code ? { code } : {}) });
 
 export async function buildServer() {
   const app = Fastify({
@@ -77,17 +77,19 @@ export async function buildServer() {
         },
       });
 
-      if (!user || !user.active) {
+      if (!user) {
         throw new Error('inactive-user');
       }
 
       const mustChangePassword = Boolean((user as any).mustChangePassword);
+      const suspended = !user.active;
 
       (request as any).user = {
         id: user.id,
         name: user.name,
         email: user.email,
         phone: user.phone ?? null,
+        active: user.active,
         emailVerifiedAt: user.emailVerifiedAt ?? null,
         phoneVerifiedAt: user.phoneVerifiedAt ?? null,
         mustChangePassword,
@@ -99,6 +101,19 @@ export async function buildServer() {
           shop: membership.shop,
         })),
       };
+
+      // Suspended accounts keep only session-read and logout reachable so the
+      // client can render an account-suspended screen. Everything else —
+      // shops, products, sales, profile, verification — is denied, regardless
+      // of shop membership or token freshness.
+      if (suspended) {
+        const path = request.url.split('?')[0];
+        const allowed = path === '/api/auth/me' || path === '/api/auth/logout';
+        if (!allowed) {
+          throw httpError(403, 'Your account has been suspended.', 'USER_SUSPENDED');
+        }
+        return;
+      }
 
       // Accounts created by an owner with a one-time password must change it
       // before they can use any protected endpoint. Only the endpoints needed
@@ -152,11 +167,11 @@ export async function buildServer() {
 
     const membership = requestUser.memberships?.find((item: any) => item.shopId === shopId);
     if (!membership) {
-      throw httpError(403, 'You do not have access to this shop.');
+      throw httpError(403, 'You do not have access to this shop.', 'SHOP_ACCESS_DENIED');
     }
 
     if ((membership as any).shop?.status === 'SUSPENDED') {
-      throw httpError(403, 'This shop has been suspended.');
+      throw httpError(403, 'This shop has been suspended.', 'SHOP_SUSPENDED');
     }
 
     (request as any).user = {
@@ -203,7 +218,8 @@ export async function buildServer() {
       });
     } else if (typeof statusCode === 'number' && statusCode >= 400 && statusCode < 500) {
       const label = statusCode === 401 ? 'Unauthorized' : statusCode === 403 ? 'Forbidden' : statusCode === 404 ? 'Not Found' : 'Bad Request';
-      reply.code(statusCode).send({ error: label, message: errorMessage });
+      const code = (error as { code?: string }).code;
+      reply.code(statusCode).send({ error: label, message: errorMessage, ...(code ? { code } : {}) });
     } else if (errorMessage.startsWith('Unauthorized')) {
       reply.code(401).send({ error: 'Unauthorized', message: errorMessage.replace('Unauthorized: ', '') });
     } else if (errorMessage.startsWith('Forbidden')) {

@@ -12,7 +12,7 @@ const shopsRoutes: FastifyPluginAsync = async (fastify) => {
       description: 'SUPERADMIN receives all shops on the platform. Other users receive only the active shops they belong to.',
       response: {
         200: { type: 'object', properties: { shops: { type: 'array' } } },
-        401: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
+        401: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' }, code: { type: 'string' } } },
       },
     },
   }, async (request, reply) => {
@@ -52,6 +52,7 @@ const shopsRoutes: FastifyPluginAsync = async (fastify) => {
       id: membership.shop.id,
       name: membership.shop.name,
       currency: membership.shop.currency,
+      status: membership.shop.status ?? 'ACTIVE',
       role: membership.role,
     })) });
   });
@@ -70,8 +71,8 @@ const shopsRoutes: FastifyPluginAsync = async (fastify) => {
       },
       response: {
         200: { type: 'object', properties: { id: { type: 'string' }, name: { type: 'string' }, currency: { type: 'string' }, currentRole: { type: 'string' } } },
-        401: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
-        404: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
+        401: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' }, code: { type: 'string' } } },
+        404: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' }, code: { type: 'string' } } },
       },
     },
   }, async (request, reply) => {
