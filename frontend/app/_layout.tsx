@@ -1,7 +1,7 @@
 import { useFonts } from 'expo-font';
 import { DarkTheme, DefaultTheme, Stack, ThemeProvider, usePathname, useRouter } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import 'react-native-reanimated';
 
 import { useColorScheme } from '@/components/useColorScheme';
@@ -110,11 +110,23 @@ function RootLayoutNav({ isAuthenticated, user }: { isAuthenticated: boolean; us
   // backend enforces the same rule — this guard only shapes navigation.
   const needsVerification = Boolean(
     effectiveUser &&
+      effectiveUser.active !== false &&
       !mustChangePassword &&
       !(effectiveUser.emailVerifiedAt && effectiveUser.phone && effectiveUser.phoneVerifiedAt),
   );
 
+  // The (tabs) index route reports pathname '/', identical to the app root —
+  // there is no separate index screen, so "/" cannot be distinguished from
+  // "user is on the Dashboard tab" by pathname alone. RootLayoutNav mounts
+  // once per app launch and the app always starts on '/', so the FIRST guard
+  // evaluation is the only cold start: consume a flag there and never apply
+  // the '/' redirect again (otherwise picking a shop → Dashboard → '/' would
+  // bounce multi-shop users back to /shop-selection forever).
+  const isColdStart = useRef(true);
+
   useEffect(() => {
+    const coldStart = isColdStart.current;
+    isColdStart.current = false;
     if (!sessionAuthed) {
       if (pathname !== '/login') router.replace('/login');
       return;
@@ -122,6 +134,13 @@ function RootLayoutNav({ isAuthenticated, user }: { isAuthenticated: boolean; us
     // User record still hydrating — wait before gating.
     if (!effectiveUser) return;
 
+    // Suspended accounts go straight to the suspended screen — before the
+    // password/verification gates, since the backend denies them everything
+    // except /me and logout anyway.
+    if (effectiveUser.active === false) {
+      if (pathname !== '/suspended') router.replace('/suspended');
+      return;
+    }
     if (mustChangePassword) {
       if (pathname !== '/change-password') router.replace('/change-password');
       return;
@@ -130,9 +149,20 @@ function RootLayoutNav({ isAuthenticated, user }: { isAuthenticated: boolean; us
       if (pathname !== '/verify') router.replace('/verify');
       return;
     }
-    // Verified users leaving a gate screen go to their role home.
-    if (pathname === '/verify' || pathname === '/change-password' || pathname === '/') {
-      router.replace(isSuperAdminUser ? '/admin/overview' : '/(tabs)');
+    // Verified users leaving a gate screen go to their role home. Non-admin
+    // users with exactly one membership enter it directly; anyone with
+    // multiple memberships (active or suspended) always sees the selector.
+    // The '/' redirect applies only on the cold-start evaluation.
+    if (pathname === '/verify' || pathname === '/change-password' || (pathname === '/' && coldStart)) {
+      const memberships = effectiveUser.memberships ?? [];
+      const enterable = memberships.filter((m: any) => m.shop?.status !== 'SUSPENDED');
+      router.replace(
+        isSuperAdminUser
+          ? '/admin/overview'
+          : memberships.length === 1 && enterable.length === 1
+            ? '/(tabs)'
+            : '/shop-selection',
+      );
     }
   }, [sessionAuthed, effectiveUser, mustChangePassword, needsVerification, isSuperAdminUser, pathname, router]);
 

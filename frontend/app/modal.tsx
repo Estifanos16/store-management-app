@@ -12,7 +12,7 @@ export default function ModalScreen() {
   const router = useRouter();
   const { theme, toggleTheme, isSystem, setSystemTheme } = useTheme();
   const colors = Colors[theme];
-  const { user, isOwner, isSeller, isSuperAdmin } = useAuth();
+  const { user, isOwner, isSeller, isSuperAdmin, shops } = useAuth();
 
   const handleLogout = async () => {
     Alert.alert(
@@ -131,6 +131,25 @@ export default function ModalScreen() {
               size={18}
             />
           </TouchableOpacity>
+
+          {shops.length > 1 && (
+            <TouchableOpacity style={[styles.settingRow, { borderBottomColor: colors.border }]} onPress={() => router.push('/shop-selection')}>
+              <SymbolView
+                name={{ ios: 'storefront', android: 'store', web: 'store' }}
+                tintColor={colors.primary}
+                size={20}
+              />
+              <Text style={[styles.settingText, { color: colors.text }]}>Switch Shop</Text>
+              <Text style={[styles.settingValue, { color: colors.textSecondary }]}>
+                {shops.filter((s) => s.status !== 'SUSPENDED').length} active
+              </Text>
+              <SymbolView
+                name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }}
+                tintColor={colors.textSecondary}
+                size={18}
+              />
+            </TouchableOpacity>
+          )}
 
           <TouchableOpacity style={[styles.settingRow, { borderBottomColor: colors.border }]} onPress={() => router.push('/profile')}>
             <SymbolView

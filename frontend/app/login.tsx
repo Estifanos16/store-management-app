@@ -51,12 +51,26 @@ export default function LoginScreen() {
             );
             if (response.user.mustChangePassword) {
               router.replace('/change-password');
+            } else if (response.user.active === false) {
+              router.replace('/suspended');
             } else if (!verified) {
               router.replace('/verify');
             } else if (response.user.platformRole === 'SUPERADMIN' || response.user.role === 'superadmin') {
               router.replace('/admin/overview');
             } else {
-              router.replace('/shop-selection');
+              // Direct entry only when the user belongs to exactly ONE shop
+              // and it is active. Any additional membership — including
+              // suspended shops, which must stay visible — routes to the
+              // selector so nothing is hidden.
+              const memberships = response.user.memberships ?? [];
+              const activeMemberships = memberships.filter(
+                (m: any) => m.shop?.status !== 'SUSPENDED',
+              );
+              router.replace(
+                memberships.length === 1 && activeMemberships.length === 1
+                  ? '/(tabs)'
+                  : '/shop-selection',
+              );
             }
           },
         },

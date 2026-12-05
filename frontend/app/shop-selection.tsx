@@ -51,6 +51,9 @@ export default function ShopSelectionScreen() {
   }, [isSuperAdmin]);
 
   const handleSelectShop = async (shop: any) => {
+    // Defensive: the card is disabled for suspended shops, but never rely on
+    // the UI alone — the backend also rejects entry.
+    if (shop.status === 'SUSPENDED') return;
     setIsLoading(true);
     try {
       await setCurrentShop(shop);
@@ -181,12 +184,18 @@ export default function ShopSelectionScreen() {
             </Text>
           </Card>
         ) : (
-          shops.map((shop) => (
+          shops.map((shop) => {
+            const isSuspended = shop.status === 'SUSPENDED';
+            return (
             <TouchableOpacity
               key={shop.id}
-              style={[styles.shopCard, { backgroundColor: colors.card, borderColor: colors.border }]}
+              style={[
+                styles.shopCard,
+                { backgroundColor: colors.card, borderColor: colors.border },
+                isSuspended && { opacity: 0.6 },
+              ]}
               onPress={() => handleSelectShop(shop)}
-              disabled={isLoading}
+              disabled={isLoading || isSuspended}
             >
               <View style={styles.shopCardHeader}>
                 <SymbolView
@@ -194,21 +203,36 @@ export default function ShopSelectionScreen() {
                   tintColor={colors.primary}
                   size={32}
                 />
-                <View style={styles.shopRoleBadge}>
-                  <Text style={[styles.shopRoleText, { color: '#FFFFFF' }]}>
-                    {shop.role}
-                  </Text>
+                <View style={styles.badgeRow}>
+                  {isSuspended && (
+                    <View style={[styles.shopRoleBadge, { backgroundColor: colors.error }]}>
+                      <Text style={[styles.shopRoleText, { color: '#FFFFFF' }]}>
+                        Suspended
+                      </Text>
+                    </View>
+                  )}
+                  <View style={styles.shopRoleBadge}>
+                    <Text style={[styles.shopRoleText, { color: '#FFFFFF' }]}>
+                      {shop.role}
+                    </Text>
+                  </View>
                 </View>
               </View>
               <Text style={[styles.shopName, { color: colors.text }]}>{shop.name}</Text>
               <Text style={[styles.shopCurrency, { color: colors.textSecondary }]}>
                 Currency: {shop.currency}
               </Text>
+              {isSuspended && (
+                <Text style={[styles.suspendedText, { color: colors.error }]}>
+                  This shop is suspended. Contact your administrator.
+                </Text>
+              )}
               {isLoading && (
                 <ActivityIndicator size="small" color={colors.primary} style={styles.loading} />
               )}
             </TouchableOpacity>
-          ))
+            );
+          })
         )}
 
         {/* Logout Button */}
@@ -296,6 +320,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginBottom: 12,
   },
+  badgeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
   shopRoleBadge: {
     backgroundColor: '#0F766E',
     paddingHorizontal: 12,
@@ -314,6 +343,11 @@ const styles = StyleSheet.create({
   },
   shopCurrency: {
     fontSize: 14,
+  },
+  suspendedText: {
+    fontSize: 13,
+    marginTop: 8,
+    fontWeight: '600',
   },
   loading: {
     marginTop: 12,
