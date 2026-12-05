@@ -32,9 +32,9 @@ const returnsRoutes: FastifyPluginAsync = async (fastify) => {
       },
       response: {
         201: { type: 'object', properties: { returnRecord: { type: 'object', additionalProperties: true } } },
-        401: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
-        404: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
-        400: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
+        401: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' }, code: { type: 'string' } } },
+        404: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' }, code: { type: 'string' } } },
+        400: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' }, code: { type: 'string' } } },
       },
     },
   }, async (request, reply) => {
@@ -130,7 +130,7 @@ const returnsRoutes: FastifyPluginAsync = async (fastify) => {
       },
       response: {
         200: { type: 'object', properties: { returns: { type: 'array' } } },
-        400: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
+        400: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' }, code: { type: 'string' } } },
       },
     },
   }, async (request, reply) => {
@@ -174,9 +174,9 @@ const returnsRoutes: FastifyPluginAsync = async (fastify) => {
       },
       response: {
         200: { type: 'object', properties: { items: { type: 'array' } } },
-        400: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
-        401: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
-        403: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
+        400: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' }, code: { type: 'string' } } },
+        401: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' }, code: { type: 'string' } } },
+        403: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' }, code: { type: 'string' } } },
       },
     },
   }, async (request, reply) => {

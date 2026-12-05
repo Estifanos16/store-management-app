@@ -24,7 +24,7 @@ const syncRoutes: FastifyPluginAsync = async (fastify) => {
       },
       response: {
         200: { type: 'object', properties: { operations: { type: 'array' } } },
-        400: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
+        400: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' }, code: { type: 'string' } } },
       },
     },
   }, async (request, reply) => {
@@ -62,7 +62,7 @@ const syncRoutes: FastifyPluginAsync = async (fastify) => {
       },
       response: {
         201: { type: 'object', properties: { operation: { type: 'object', additionalProperties: true } } },
-        401: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
+        401: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' }, code: { type: 'string' } } },
       },
     },
   }, async (request, reply) => {
@@ -102,7 +102,7 @@ const syncRoutes: FastifyPluginAsync = async (fastify) => {
       },
       response: {
         200: { type: 'object', properties: { shopId: { type: 'string' }, pending: { type: 'integer' }, completed: { type: 'integer' }, failed: { type: 'integer' } } },
-        400: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
+        400: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' }, code: { type: 'string' } } },
       },
     },
   }, async (request, reply) => {

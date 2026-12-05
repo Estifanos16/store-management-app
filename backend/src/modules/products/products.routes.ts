@@ -62,7 +62,7 @@ const productsRoutes: FastifyPluginAsync = async (fastify) => {
       },
       response: {
         200: { type: 'object', properties: { products: { type: 'array' } } },
-        400: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
+        400: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' }, code: { type: 'string' } } },
       },
     },
   }, async (request, reply) => {
@@ -103,7 +103,7 @@ const productsRoutes: FastifyPluginAsync = async (fastify) => {
       },
       response: {
         201: { type: 'object', properties: { product: { type: 'object', additionalProperties: true } } },
-        400: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
+        400: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' }, code: { type: 'string' } } },
       },
     },
   }, async (request, reply) => {
@@ -143,8 +143,8 @@ const productsRoutes: FastifyPluginAsync = async (fastify) => {
       },
       response: {
         200: { type: 'object', properties: { product: { type: 'object', additionalProperties: true } } },
-        400: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
-        404: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
+        400: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' }, code: { type: 'string' } } },
+        404: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' }, code: { type: 'string' } } },
       },
     },
   }, async (request, reply) => {
@@ -194,8 +194,8 @@ const productsRoutes: FastifyPluginAsync = async (fastify) => {
       },
       response: {
         200: { type: 'object', properties: { product: { type: 'object', additionalProperties: true } } },
-        400: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
-        404: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
+        400: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' }, code: { type: 'string' } } },
+        404: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' }, code: { type: 'string' } } },
       },
     },
   }, async (request, reply) => {

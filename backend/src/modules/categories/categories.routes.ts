@@ -21,7 +21,7 @@ const categoriesRoutes: FastifyPluginAsync = async (fastify) => {
       },
       response: {
         200: { type: 'object', properties: { categories: { type: 'array' } } },
-        400: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
+        400: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' }, code: { type: 'string' } } },
       },
     },
   }, async (request, reply) => {
@@ -56,8 +56,8 @@ const categoriesRoutes: FastifyPluginAsync = async (fastify) => {
       },
       response: {
         201: { type: 'object', properties: { category: { type: 'object', additionalProperties: true } } },
-        400: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
-        409: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
+        400: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' }, code: { type: 'string' } } },
+        409: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' }, code: { type: 'string' } } },
       },
     },
   }, async (request, reply) => {

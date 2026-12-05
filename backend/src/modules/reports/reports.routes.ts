@@ -15,7 +15,7 @@ const reportsRoutes: FastifyPluginAsync = async (fastify) => {
       },
       response: {
         200: { type: 'object', properties: { shopId: { type: 'string' }, inventory: { type: 'object', additionalProperties: true }, financials: { type: 'object', additionalProperties: true } } },
-        400: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
+        400: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' }, code: { type: 'string' } } },
       },
     },
   }, async (request, reply) => {
@@ -69,7 +69,7 @@ const reportsRoutes: FastifyPluginAsync = async (fastify) => {
       },
       response: {
         200: { type: 'object', properties: { shopId: { type: 'string' }, totalRevenue: { type: 'number' }, costOfGoodsSold: { type: 'number' }, grossProfit: { type: 'number' }, expenses: { type: 'number' }, netProfit: { type: 'number' } } },
-        400: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
+        400: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' }, code: { type: 'string' } } },
       },
     },
   }, async (request, reply) => {

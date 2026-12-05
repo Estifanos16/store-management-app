@@ -51,10 +51,10 @@ const auditQuery = paginationQuery.extend({
 });
 
 const errorResponses = {
-  400: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
-  401: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
-  403: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
-  404: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } },
+  400: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' }, code: { type: 'string' } } },
+  401: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' }, code: { type: 'string' } } },
+  403: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' }, code: { type: 'string' } } },
+  404: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' }, code: { type: 'string' } } },
 };
 
 const serializeShop = (shop: any, extra: Record<string, unknown> = {}) => ({
@@ -478,7 +478,7 @@ const adminRoutes: FastifyPluginAsync = async (fastify) => {
         required: ['userId', 'role'],
         properties: { userId: { type: 'string' }, role: { type: 'string', enum: ['OWNER', 'SELLER'] } },
       },
-      response: { 201: { type: 'object', additionalProperties: true }, ...errorResponses, 409: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } } },
+      response: { 201: { type: 'object', additionalProperties: true }, ...errorResponses, 409: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' }, code: { type: 'string' } } } },
     },
   }, async (request, reply) => {
     const params = shopIdParam.parse(request.params);
@@ -557,7 +557,7 @@ const adminRoutes: FastifyPluginAsync = async (fastify) => {
           role: { type: 'string', enum: ['OWNER', 'SELLER'] },
         },
       },
-      response: { 201: { type: 'object', additionalProperties: true }, ...errorResponses, 409: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' } } } },
+      response: { 201: { type: 'object', additionalProperties: true }, ...errorResponses, 409: { type: 'object', properties: { error: { type: 'string' }, message: { type: 'string' }, code: { type: 'string' } } } },
     },
   }, async (request, reply) => {
     const params = shopIdParam.parse(request.params);
