@@ -10,6 +10,7 @@ export interface ShopMembership {
         currency?: string;
         address?: string | null;
         phone?: string | null;
+        status?: 'ACTIVE' | 'SUSPENDED';
     };
 }
 export interface User {

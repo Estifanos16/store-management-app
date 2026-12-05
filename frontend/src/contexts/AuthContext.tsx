@@ -1,13 +1,16 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
 import * as SecureStore from 'expo-secure-store';
+import { router } from 'expo-router';
 import { User } from '../types/auth';
 import { authApi } from '../services/api/authApi';
+import { setSuspensionHandler } from '../services/api/client';
 
 interface Shop {
   id: string;
   name: string;
   currency: string;
   role: 'OWNER' | 'SELLER';
+  status?: 'ACTIVE' | 'SUSPENDED';
 }
 
 interface AuthContextType {
@@ -75,6 +78,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         name: m.shop?.name || 'Unknown Shop',
         currency: m.shop?.currency || 'ETB',
         role: m.role,
+        status: m.shop?.status === 'SUSPENDED' ? 'SUSPENDED' : 'ACTIVE',
       }));
       setShops(userShops);
       await SecureStore.setItemAsync(SHOPS_KEY, JSON.stringify(userShops));
@@ -89,20 +93,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       } catch {
         savedShop = null;
       }
-      const validShop = userShops.find((shop) => shop.id === savedShop?.id) ?? null;
+      // A suspended shop must never become the active shop — even if it was
+      // persisted before the suspension. Prefer the saved shop only when it
+      // is still active; otherwise fall back to the first active membership.
+      const activeShops = userShops.filter((shop) => shop.status !== 'SUSPENDED');
+      const validShop = activeShops.find((shop) => shop.id === savedShop?.id)
+        ?? activeShops[0]
+        ?? null;
 
       if (validShop) {
         // Normalize the persisted record (role/currency may have changed).
         await setCurrentShop(validShop);
       } else {
-        // Stale or absent selection: clear it, then fall back to the first
-        // membership shop. SUPERADMIN (and users with no memberships) end up
-        // with currentShop = null — never a fabricated shop role.
+        // Stale, suspended, or absent selection: clear it. Users whose shops
+        // are all suspended end up with currentShop = null.
         await SecureStore.deleteItemAsync(SHOP_KEY);
         setCurrentShopState(null);
-        if (userShops.length > 0) {
-          await setCurrentShop(userShops[0]);
-        }
       }
     } catch (error) {
       setUser(null);
@@ -117,6 +123,35 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     await SecureStore.deleteItemAsync(SHOP_KEY);
     await SecureStore.deleteItemAsync(SHOPS_KEY);
   };
+
+  // Keep a ref to refreshUser so the suspension handler (registered once)
+  // always calls the latest version without re-subscribing every render.
+  const refreshUserRef = useRef<() => Promise<void>>(async () => {});
+  useEffect(() => {
+    refreshUserRef.current = refreshUser;
+  });
+
+  // Central handling for backend suspension signals (see client.ts fetch
+  // interceptor). USER_SUSPENDED flips the in-memory user to inactive so the
+  // root navigation guard routes to /suspended immediately; SHOP_SUSPENDED
+  // drops the selected shop and returns to shop selection.
+  useEffect(() => {
+    setSuspensionHandler((code) => {
+      if (code === 'USER_SUSPENDED') {
+        setUser((current) => (current ? { ...current, active: false } : current));
+        setCurrentShopState(null);
+        void SecureStore.deleteItemAsync(SHOP_KEY);
+      } else if (code === 'SHOP_SUSPENDED') {
+        setCurrentShopState(null);
+        void SecureStore.deleteItemAsync(SHOP_KEY);
+        // Rebuild memberships so the suspended shop shows its new status and
+        // other active shops remain selectable.
+        void refreshUserRef.current();
+        router.replace('/shop-selection');
+      }
+    });
+    return () => setSuspensionHandler(null);
+  }, []);
 
   useEffect(() => {
     const loadUser = async () => {

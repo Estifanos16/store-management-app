@@ -107,6 +107,7 @@ interface BackendUser {
       id: string;
       name: string;
       currency: string;
+      status?: 'ACTIVE' | 'SUSPENDED';
     };
   }>;
 }

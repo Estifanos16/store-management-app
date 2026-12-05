@@ -58,6 +58,47 @@ function resolveApiBaseUrl(): string {
 
 export const API_BASE_URL = resolveApiBaseUrl();
 
+// Central suspension signal. Every API module parses errors independently,
+// so the only truly central interception point is fetch itself: inspect
+// failed responses for the backend's `code` field and notify the registered
+// handler (AuthContext). The response is cloned before reading, so callers
+// still receive an unconsumed body.
+export type SuspensionCode = 'USER_SUSPENDED' | 'SHOP_SUSPENDED';
+type SuspensionHandler = (code: SuspensionCode) => void;
+
+let suspensionHandler: SuspensionHandler | null = null;
+const lastNotifiedAt = new Map<SuspensionCode, number>();
+const NOTIFY_DEDUPE_MS = 2000;
+
+export function setSuspensionHandler(handler: SuspensionHandler | null): void {
+  suspensionHandler = handler;
+}
+
+const notifySuspension = (code: SuspensionCode) => {
+  const now = Date.now();
+  const last = lastNotifiedAt.get(code) ?? 0;
+  if (now - last < NOTIFY_DEDUPE_MS) return;
+  lastNotifiedAt.set(code, now);
+  suspensionHandler?.(code);
+};
+
+const originalFetch = globalThis.fetch;
+globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+  const response = await originalFetch(input, init);
+  if (!response.ok) {
+    try {
+      const body = await response.clone().json().catch(() => null);
+      const code = body?.code;
+      if (code === 'USER_SUSPENDED' || code === 'SHOP_SUSPENDED') {
+        notifySuspension(code);
+      }
+    } catch {
+      // Never let suspension detection break the original request.
+    }
+  }
+  return response;
+}) as typeof fetch;
+
 export const REFRESH_TOKEN_KEY = 'auth_refresh_token';
 const TOKEN_EXPIRY_KEY = 'auth_token_expires_at';
 // Refresh slightly early so a request never races the 15-minute access-token
