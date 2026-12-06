@@ -395,13 +395,19 @@ const adminRoutes: FastifyPluginAsync = async (fastify) => {
     }
 
     const user = await prisma.$transaction(async (tx) => {
+      if (!body.active) {
+        await assertNotLastSuperAdmin(tx, existing, 'deactivate');
+      }
       const updated = await tx.user.update({
         where: { id: params.userId },
         data: { active: body.active },
         include: {
           memberships: {
             where: { active: true },
-            include: { shop: { select: { id: true, name: true, status: true } } },
+            include: {
+              shop: { select: { id: true, name: true, status: true } },
+              createdBy: { select: { platformRole: true } },
+            },
           },
         },
       });
@@ -429,6 +435,94 @@ const adminRoutes: FastifyPluginAsync = async (fastify) => {
     });
 
     reply.send({ user: serializeUser(user) });
+  });
+
+  const archiveSchema = z.object({ archived: z.boolean() });
+
+  fastify.patch('/admin/users/:userId/archive', {
+    schema: {
+      tags: ['Admin'],
+      summary: 'Archive or restore a user account (SUPERADMIN)',
+      description: 'Archiving blocks all access like suspension but is a distinct, restorable state. Memberships and history are preserved. Requires SUPERADMIN.',
+      params: { type: 'object', required: ['userId'], properties: { userId: { type: 'string' } } },
+      body: {
+        type: 'object',
+        required: ['archived'],
+        properties: { archived: { type: 'boolean' } },
+      },
+      response: { 200: { type: 'object', additionalProperties: true }, ...errorResponses },
+    },
+  }, async (request, reply) => {
+    const params = userIdParam.parse(request.params);
+    const body = archiveSchema.parse(request.body);
+    const actor = (request as any).user;
+
+    if (params.userId === actor.id && body.archived) {
+      reply.code(400).send({ error: 'Bad Request', message: 'You cannot archive your own account.' });
+      return;
+    }
+
+    const existing = await prisma.user.findUnique({ where: { id: params.userId } });
+    if (!existing) {
+      reply.code(404).send({ error: 'Not Found', message: 'User not found.' });
+      return;
+    }
+
+    try {
+      const user = await prisma.$transaction(async (tx) => {
+        if (body.archived) {
+          await assertNotLastSuperAdmin(tx, existing, 'archive');
+        }
+        const updated = await tx.user.update({
+          where: { id: params.userId },
+          data: { archivedAt: body.archived ? new Date() : null },
+          include: {
+            memberships: {
+              where: { active: true },
+              include: {
+                shop: { select: { id: true, name: true, status: true } },
+                createdBy: { select: { platformRole: true } },
+              },
+            },
+            _count: { select: { memberships: true } },
+          },
+        });
+
+        // Archiving kills the refresh-token chain immediately, same as
+        // deactivation.
+        if (body.archived) {
+          await tx.refreshToken.updateMany({
+            where: { userId: updated.id, revokedAt: null },
+            data: { revokedAt: new Date() },
+          });
+        }
+
+        await tx.auditLog.create({
+          data: {
+            actorUserId: actor?.id ?? null,
+            actorEmail: actor?.email ?? null,
+            action: body.archived ? 'user.archive' : 'user.restore',
+            resource: `user:${updated.id}`,
+            metadata: {
+              fromArchived: existing.archivedAt !== null,
+              toArchived: body.archived,
+              targetEmail: updated.email,
+            } as any,
+          },
+        });
+
+        return updated;
+      });
+
+      reply.send({ user: serializeUser(user) });
+    } catch (error) {
+      const statusCode = (error as { statusCode?: number })?.statusCode;
+      if (statusCode === 400) {
+        reply.code(400).send({ error: 'Bad Request', message: (error as Error).message });
+        return;
+      }
+      throw error;
+    }
   });
 
   fastify.get('/admin/stats', {
