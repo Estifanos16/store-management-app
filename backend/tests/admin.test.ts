@@ -17,6 +17,7 @@ const state = vi.hoisted(() => ({
   memberUpdates: [] as any[],
   memberDeletes: [] as any[],
   memberCreateShouldFail: false,
+  userFindManyArgs: null as any,
 }));
 
 // In-memory membership store for the SUPERADMIN member-management endpoints.
@@ -77,6 +78,7 @@ const superadminUser = {
   phoneVerifiedAt: new Date('2026-01-01'),
   mustChangePassword: false,
   platformRole: 'SUPERADMIN',
+  archivedAt: null as Date | null,
   passwordHash: '',
   memberships: [],
 };
@@ -94,6 +96,7 @@ const ownerUser = {
   phoneVerifiedAt: new Date('2026-01-01'),
   mustChangePassword: false,
   platformRole: null,
+  archivedAt: null as Date | null,
   passwordHash: '',
   memberships: [
     { shopId: 'shop-a', role: 'OWNER', active: true, shop: { ...shopA } },
@@ -110,14 +113,32 @@ const sellerUser = {
   phoneVerifiedAt: new Date('2026-01-01'),
   mustChangePassword: false,
   platformRole: null,
+  archivedAt: null as Date | null,
   passwordHash: '',
   memberships: [
     { shopId: 'shop-a', role: 'SELLER', active: true, shop: { ...shopA } },
   ],
 };
 
+// A second platform admin so last-SUPERADMIN guard paths can be exercised.
+const admin2User = {
+  id: 'user-admin2',
+  name: 'Second Admin',
+  email: 'admin2@platform.com',
+  active: true,
+  archivedAt: null,
+  phone: '0911000002',
+  emailVerifiedAt: new Date('2026-01-01'),
+  phoneVerifiedAt: new Date('2026-01-01'),
+  mustChangePassword: false,
+  platformRole: 'SUPERADMIN',
+  passwordHash: '',
+  memberships: [],
+};
+
 const allUsers: Record<string, any> = {
   'user-admin': superadminUser,
+  'user-admin2': admin2User,
   'user-owner': ownerUser,
   'user-seller': sellerUser,
 };
@@ -159,6 +180,17 @@ const tx = {
       if (user) Object.assign(user, data);
       return user ? withMemberships(user) : null;
     }),
+    // Supports the last-active-SUPERADMIN guard: counts matching users,
+    // honoring platformRole/active/archivedAt/id-not filters.
+    count: vi.fn(async ({ where }: any = {}) =>
+      Object.values(allUsers).filter((u: any) => {
+        if (where?.platformRole && u.platformRole !== where.platformRole) return false;
+        if (where?.active !== undefined && u.active !== where.active) return false;
+        if (where?.archivedAt === null && u.archivedAt != null) return false;
+        if (where?.id?.not && u.id === where.id.not) return false;
+        return true;
+      }).length,
+    ),
   },
   userShopAccess: {
     create: vi.fn(async ({ data }: any) => {
@@ -220,11 +252,14 @@ vi.mock('../src/lib/prisma.js', () => ({
         return found ? withMemberships(found) : null;
       }),
       findFirst: vi.fn(async () => null),
-      findMany: vi.fn(async () => [
-        withMemberships(superadminUser),
-        withMemberships(ownerUser),
-        withMemberships(sellerUser),
-      ]),
+      findMany: vi.fn(async (args: any) => {
+        state.userFindManyArgs = args;
+        return [
+          withMemberships(superadminUser),
+          withMemberships(ownerUser),
+          withMemberships(sellerUser),
+        ];
+      }),
       count: vi.fn(async () => 3),
       create: vi.fn(async ({ data }: any) => {
         state.registerCreates.push(data);
@@ -638,6 +673,24 @@ describe('SUPERADMIN platform access', () => {
     const admin = body.users.find((u: any) => u.id === 'user-admin');
     expect(admin.platformRole).toBe('SUPERADMIN');
     expect(admin.memberships).toHaveLength(0);
+    expect(admin.verified).toBe(true);
+    expect(body.users.every((u: any) => typeof u.verified === 'boolean')).toBe(true);
+  });
+
+  it('applies the verified filter server-side', async () => {
+    state.userFindManyArgs = null;
+    const response = await app.inject({
+      method: 'GET',
+      url: '/api/admin/users?verified=verified',
+      headers: headers(adminToken),
+    });
+    expect(response.statusCode).toBe(200);
+    const clause = state.userFindManyArgs.where.AND?.find((c: any) => c.OR);
+    expect(clause).toBeTruthy();
+    expect(clause.OR).toContainEqual({ platformRole: 'SUPERADMIN' });
+    expect(clause.OR).toContainEqual({
+      memberships: { some: { createdBy: { platformRole: 'SUPERADMIN' } } },
+    });
   });
 
   it('lets SUPERADMIN deactivate a user and writes an audit log', async () => {
@@ -1070,5 +1123,209 @@ describe('SUPERADMIN platform access', () => {
     } finally {
       state.memberCreateShouldFail = false;
     }
+  });
+
+  it('passes search, filter, and pagination params to the user query', async () => {
+    state.userFindManyArgs = null;
+    const response = await app.inject({
+      method: 'GET',
+      url: '/api/admin/users?page=2&pageSize=5&q=0911&status=archived&verified=unverified',
+      headers: headers(adminToken),
+    });
+    expect(response.statusCode).toBe(200);
+    const args = state.userFindManyArgs;
+    expect(args.skip).toBe(5);
+    expect(args.take).toBe(5);
+    // Archived listing: only archived accounts.
+    expect(args.where.archivedAt).toEqual({ not: null });
+    // Unverified filter: NOT(fully verified OR superadmin-registered).
+    expect(Array.isArray(args.where.NOT?.OR)).toBe(true);
+    expect(args.where.NOT.OR).toContainEqual({
+      emailVerifiedAt: { not: null },
+      phone: { not: null },
+      phoneVerifiedAt: { not: null },
+    });
+    expect(args.where.NOT.OR).toContainEqual({ platformRole: 'SUPERADMIN' });
+    // Phone search includes the phone field alongside name/email.
+    const searchOr = args.where.AND?.[0]?.OR;
+    expect(searchOr).toContainEqual({ phone: { contains: '0911', mode: 'insensitive' } });
+    expect(searchOr).toContainEqual({ email: { contains: '0911', mode: 'insensitive' } });
+  });
+
+  it('excludes archived accounts from the default user listing', async () => {
+    state.userFindManyArgs = null;
+    const response = await app.inject({
+      method: 'GET',
+      url: '/api/admin/users?status=all',
+      headers: headers(adminToken),
+    });
+    expect(response.statusCode).toBe(200);
+    expect(state.userFindManyArgs.where.archivedAt).toBeNull();
+    expect(state.userFindManyArgs.where.active).toBeUndefined();
+  });
+
+  it('returns a detailed user profile with memberships and activity', async () => {
+    const response = await app.inject({
+      method: 'GET',
+      url: '/api/admin/users/user-seller',
+      headers: headers(adminToken),
+    });
+    expect(response.statusCode).toBe(200);
+    const body = response.json();
+    expect(body.user.id).toBe('user-seller');
+    expect(body.user.email).toBe('seller@shop.com');
+    expect(body.user.phone).toBe('0911000000');
+    expect(body.user.archivedAt).toBeNull();
+    expect(body.memberships.length).toBeGreaterThanOrEqual(1);
+    const membership = body.memberships.find((m: any) => m.shopId === 'shop-a');
+    expect(membership.role).toBe('SELLER');
+    expect(membership.shop.name).toBe('Shop A');
+    expect(membership.shop.status).toBe('ACTIVE');
+    expect(Array.isArray(body.activity)).toBe(true);
+    expect(JSON.stringify(body)).not.toContain('passwordHash');
+    expect(JSON.stringify(body)).not.toContain('refreshToken');
+  });
+
+  it('returns 404 for an unknown user detail and 403 for non-superadmins', async () => {
+    const missing = await app.inject({
+      method: 'GET',
+      url: '/api/admin/users/user-nope',
+      headers: headers(adminToken),
+    });
+    expect(missing.statusCode).toBe(404);
+
+    for (const token of [ownerToken, sellerToken]) {
+      const denied = await app.inject({
+        method: 'GET',
+        url: '/api/admin/users/user-seller',
+        headers: headers(token),
+      });
+      expect(denied.statusCode).toBe(403);
+    }
+  });
+
+  it('archives and restores a user account with audit entries', async () => {
+    state.auditCreates.length = 0;
+    state.txRefreshRevocations = 0;
+
+    const archive = await app.inject({
+      method: 'PATCH',
+      url: '/api/admin/users/user-seller/archive',
+      headers: headers(adminToken),
+      payload: { archived: true },
+    });
+    expect(archive.statusCode).toBe(200);
+    expect(archive.json().user.archivedAt).toBeTruthy();
+    expect(state.txRefreshRevocations).toBe(1); // refresh chain killed
+    expect(state.auditCreates.some((a) => a.action === 'user.archive')).toBe(true);
+    // Archiving must not touch memberships or User.active.
+    expect(sellerUser.active).toBe(true);
+    expect(memberStore.find((m) => m.id === 'mem-seller')?.active).toBe(true);
+
+    const restore = await app.inject({
+      method: 'PATCH',
+      url: '/api/admin/users/user-seller/archive',
+      headers: headers(adminToken),
+      payload: { archived: false },
+    });
+    expect(restore.statusCode).toBe(200);
+    expect(restore.json().user.archivedAt).toBeNull();
+    expect(state.auditCreates.some((a) => a.action === 'user.restore')).toBe(true);
+  });
+
+  it('blocks self-archiving and non-superadmin archive attempts', async () => {
+    const self = await app.inject({
+      method: 'PATCH',
+      url: '/api/admin/users/user-admin/archive',
+      headers: headers(adminToken),
+      payload: { archived: true },
+    });
+    expect(self.statusCode).toBe(400);
+
+    const denied = await app.inject({
+      method: 'PATCH',
+      url: '/api/admin/users/user-seller/archive',
+      headers: headers(ownerToken),
+      payload: { archived: true },
+    });
+    expect(denied.statusCode).toBe(403);
+  });
+
+  it('lets a superadmin deactivate another superadmin while one remains', async () => {
+    const response = await app.inject({
+      method: 'PATCH',
+      url: '/api/admin/users/user-admin2/status',
+      headers: headers(adminToken),
+      payload: { active: false },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(response.json().user.active).toBe(false);
+    admin2User.active = true; // restore fixture
+    admin2User.archivedAt = null;
+  });
+
+  it('denies a pre-issued access token to an archived account with USER_ARCHIVED', async () => {
+    // sellerToken was signed in beforeAll — BEFORE archiving — proving the
+    // guard reads live DB state, not JWT claims.
+    sellerUser.archivedAt = new Date();
+    try {
+      const denied = await app.inject({
+        method: 'GET',
+        url: '/api/shops/shop-a',
+        headers: headers(sellerToken),
+      });
+      expect(denied.statusCode).toBe(403);
+      expect(denied.json().code).toBe('USER_ARCHIVED');
+
+      // Explicitly permitted endpoints stay reachable.
+      const me = await app.inject({ method: 'GET', url: '/api/auth/me', headers: headers(sellerToken) });
+      expect(me.statusCode).toBe(200);
+      expect(me.json().archivedAt).toBeTruthy();
+
+      const logout = await app.inject({ method: 'POST', url: '/api/auth/logout', headers: headers(sellerToken), payload: {} });
+      expect([200, 204]).toContain(logout.statusCode);
+
+      // Refresh chain must stay dead for archived accounts.
+      state.refreshRecords = [{
+        id: 'rt-archived',
+        userId: 'user-seller',
+        tokenHash: await argon2.hash('rt-archived-token-123'),
+        revokedAt: null,
+        expiresAt: new Date(Date.now() + 86400000),
+        user: { ...sellerUser, active: true, archivedAt: new Date() },
+      }];
+      state.refreshRevocations = 0;
+      const refresh = await app.inject({
+        method: 'POST',
+        url: '/api/auth/refresh',
+        headers: headers(),
+        payload: { refreshToken: 'rt-archived-token-123' },
+      });
+      expect(refresh.statusCode).toBe(401);
+      expect(state.refreshRevocations).toBe(1);
+    } finally {
+      sellerUser.archivedAt = null;
+      state.refreshRecords = [];
+    }
+  });
+
+  it('restores access to a previously archived account', async () => {
+    sellerUser.archivedAt = new Date();
+    const blocked = await app.inject({
+      method: 'GET',
+      url: '/api/shops/shop-a',
+      headers: headers(sellerToken),
+    });
+    expect(blocked.statusCode).toBe(403);
+    expect(blocked.json().code).toBe('USER_ARCHIVED');
+
+    // Simulate the admin restore endpoint clearing archivedAt.
+    sellerUser.archivedAt = null;
+    const restored = await app.inject({
+      method: 'GET',
+      url: '/api/shops/shop-a',
+      headers: headers(sellerToken),
+    });
+    expect(restored.statusCode).toBe(200);
   });
 });
