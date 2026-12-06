@@ -44,6 +44,9 @@ const membershipParams = z.object({ shopId: z.string().min(1), membershipId: z.s
 
 const usersQuery = paginationQuery.extend({
   role: z.enum(['OWNER', 'SELLER', 'SUPERADMIN']).optional(),
+  // 'all' = every non-archived account; 'archived' shows only archived ones.
+  status: z.enum(['all', 'active', 'suspended', 'archived']).default('all'),
+  verified: z.enum(['verified', 'unverified']).optional(),
 });
 
 const auditQuery = paginationQuery.extend({
@@ -69,22 +72,50 @@ const serializeShop = (shop: any, extra: Record<string, unknown> = {}) => ({
   ...extra,
 });
 
+// Established verification rule: an account counts as verified when it has
+// BOTH email and phone verification, OR when it was registered through the
+// SUPERADMIN flow (platform admins vouch for those accounts — there is no
+// user-level creator field, so the signal is a membership created by a
+// SUPERADMIN, or the account being a platform admin itself).
+const isVerifiedUser = (user: any) =>
+  (Boolean(user.emailVerifiedAt) && Boolean(user.phone) && Boolean(user.phoneVerifiedAt)) ||
+  user.platformRole === 'SUPERADMIN' ||
+  (user.memberships ?? []).some((m: any) => m.createdBy?.platformRole === 'SUPERADMIN');
+
+// Prisma `where` fragment matching isVerifiedUser for list filtering.
+const verifiedWhere = {
+  OR: [
+    { emailVerifiedAt: { not: null }, phone: { not: null }, phoneVerifiedAt: { not: null } },
+    { platformRole: 'SUPERADMIN' },
+    { memberships: { some: { createdBy: { platformRole: 'SUPERADMIN' } } } },
+  ],
+};
+
 const serializeUser = (user: any) => ({
   id: user.id,
   name: user.name,
   email: user.email,
+  phone: user.phone ?? null,
   active: user.active,
+  archivedAt: user.archivedAt ?? null,
+  emailVerifiedAt: user.emailVerifiedAt ?? null,
+  phoneVerifiedAt: user.phoneVerifiedAt ?? null,
+  verified: isVerifiedUser(user),
   mustChangePassword: Boolean(user.mustChangePassword),
   platformRole: user.platformRole ?? null,
   memberships: (user.memberships ?? []).map((membership: any) => ({
+    membershipId: membership.id,
     shopId: membership.shopId,
     role: membership.role,
     active: membership.active,
+    createdAt: membership.createdAt,
     shop: membership.shop
       ? { id: membership.shop.id, name: membership.shop.name, status: membership.shop.status }
       : undefined,
   })),
+  membershipCount: user._count?.memberships ?? (user.memberships ?? []).length,
   createdAt: user.createdAt,
+  updatedAt: user.updatedAt,
 });
 
 const adminRoutes: FastifyPluginAsync = async (fastify) => {
@@ -187,6 +218,8 @@ const adminRoutes: FastifyPluginAsync = async (fastify) => {
           pageSize: { type: 'integer', minimum: 1, maximum: 100, default: 20 },
           q: { type: 'string' },
           role: { type: 'string', enum: ['OWNER', 'SELLER', 'SUPERADMIN'] },
+          status: { type: 'string', enum: ['all', 'active', 'suspended', 'archived'], default: 'all' },
+          verified: { type: 'string', enum: ['verified', 'unverified'] },
         },
       },
       response: { 200: { type: 'object', additionalProperties: true }, ...errorResponses },
@@ -195,11 +228,30 @@ const adminRoutes: FastifyPluginAsync = async (fastify) => {
     const query = usersQuery.parse(request.query);
 
     const where: any = {};
+    // Archived accounts are excluded from normal listings unless explicitly
+    // requested via status=archived.
+    if (query.status === 'archived') {
+      where.archivedAt = { not: null };
+    } else {
+      where.archivedAt = null;
+      if (query.status === 'active') where.active = true;
+      if (query.status === 'suspended') where.active = false;
+    }
+    if (query.verified === 'verified') {
+      where.AND = where.AND ?? [];
+      where.AND.push(verifiedWhere);
+    } else if (query.verified === 'unverified') {
+      where.NOT = verifiedWhere;
+    }
     if (query.q) {
-      where.OR = [
-        { name: { contains: query.q, mode: 'insensitive' } },
-        { email: { contains: query.q, mode: 'insensitive' } },
-      ];
+      where.AND = where.AND ?? [];
+      where.AND.push({
+        OR: [
+          { name: { contains: query.q, mode: 'insensitive' } },
+          { email: { contains: query.q, mode: 'insensitive' } },
+          { phone: { contains: query.q, mode: 'insensitive' } },
+        ],
+      });
     }
     if (query.role === 'SUPERADMIN') {
       where.platformRole = 'SUPERADMIN';
@@ -213,8 +265,12 @@ const adminRoutes: FastifyPluginAsync = async (fastify) => {
         include: {
           memberships: {
             where: { active: true },
-            include: { shop: { select: { id: true, name: true, status: true } } },
+            include: {
+              shop: { select: { id: true, name: true, status: true } },
+              createdBy: { select: { platformRole: true } },
+            },
           },
+          _count: { select: { memberships: true } },
         },
         orderBy: { createdAt: 'desc' },
         skip: (query.page - 1) * query.pageSize,
