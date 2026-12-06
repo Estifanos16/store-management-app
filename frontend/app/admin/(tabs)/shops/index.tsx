@@ -114,7 +114,7 @@ export default function AdminShopsScreen() {
                   <SymbolView
                     name={{ ios: 'building.2', android: 'business', web: 'business' }}
                     tintColor={colors.primary}
-                    size={28}
+                    size={22}
                   />
                   <View
                     style={[
@@ -157,14 +157,14 @@ const styles = StyleSheet.create({
     fontSize: 15,
   },
   listContent: { padding: 20, paddingTop: 8 },
-  shopCard: { marginBottom: 12 },
+  shopCard: { marginBottom: 6, padding: 10 },
   shopCardHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 8,
+    marginBottom: 6,
   },
-  shopName: { fontSize: 17, fontWeight: '700', marginBottom: 4 },
+  shopName: { fontSize: 16, fontWeight: '700', marginBottom: 2 },
   shopMeta: { fontSize: 13 },
   statusPill: {
     borderRadius: 12,
