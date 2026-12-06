@@ -79,6 +79,7 @@ model User {
   phoneVerifiedAt DateTime?
   passwordHash        String
   active              Boolean         @default(true)
+  archivedAt          DateTime?
   mustChangePassword  Boolean         @default(false)
   platformRole        PlatformRole?
   createdAt    DateTime        @default(now())

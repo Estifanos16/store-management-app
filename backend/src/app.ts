@@ -83,6 +83,7 @@ export async function buildServer() {
 
       const mustChangePassword = Boolean((user as any).mustChangePassword);
       const suspended = !user.active;
+      const archived = Boolean((user as any).archivedAt);
 
       (request as any).user = {
         id: user.id,
@@ -93,6 +94,7 @@ export async function buildServer() {
         emailVerifiedAt: user.emailVerifiedAt ?? null,
         phoneVerifiedAt: user.phoneVerifiedAt ?? null,
         mustChangePassword,
+        archivedAt: (user as any).archivedAt ?? null,
         platformRole: (user as any).platformRole ?? undefined,
         memberships: user.memberships.map((membership: any) => ({
           shopId: membership.shopId,
@@ -111,6 +113,17 @@ export async function buildServer() {
         const allowed = path === '/api/auth/me' || path === '/api/auth/logout';
         if (!allowed) {
           throw httpError(403, 'Your account has been suspended.', 'USER_SUSPENDED');
+        }
+        return;
+      }
+
+      // Archived accounts are denied exactly like suspended ones but with a
+      // distinct code so clients can explain the difference.
+      if (archived) {
+        const path = request.url.split('?')[0];
+        const allowed = path === '/api/auth/me' || path === '/api/auth/logout';
+        if (!allowed) {
+          throw httpError(403, 'Your account has been archived.', 'USER_ARCHIVED');
         }
         return;
       }

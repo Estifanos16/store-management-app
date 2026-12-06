@@ -28,6 +28,7 @@ export interface User {
   role: UserRole;
   shopId: string;
   active: boolean;
+  archivedAt?: string | null;
   mustChangePassword?: boolean;
   platformRole?: 'SUPERADMIN';
   memberships?: ShopMembership[];

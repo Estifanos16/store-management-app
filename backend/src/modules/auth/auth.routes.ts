@@ -34,6 +34,7 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
     emailVerifiedAt: user.emailVerifiedAt ?? null,
     phoneVerifiedAt: user.phoneVerifiedAt ?? null,
     active: user.active,
+    archivedAt: user.archivedAt ?? null,
     mustChangePassword: Boolean(user.mustChangePassword),
     platformRole: user.platformRole ?? undefined,
     memberships: user.memberships?.map((membership: any) => ({
@@ -227,14 +228,17 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
       return;
     }
 
-    // Deactivated accounts must not be able to keep an endless refresh chain
-    // alive. Revoke every outstanding token for the user, then reject.
-    if (!(validToken as any).user?.active) {
+    // Deactivated or archived accounts must not be able to keep an endless
+    // refresh chain alive. Revoke every outstanding token for the user, then
+    // reject. (Archiving already revokes tokens, but this also covers accounts
+    // archived by any other path.)
+    const archivedUser = Boolean((validToken.user as any)?.archivedAt);
+    if (!(validToken as any).user?.active || archivedUser) {
       await prisma.refreshToken.updateMany({
         where: { userId: validToken.userId, revokedAt: null },
         data: { revokedAt: new Date() },
       });
-      reply.code(401).send({ error: 'Unauthorized', message: 'Account is inactive.' });
+      reply.code(401).send({ error: 'Unauthorized', message: 'Account is inactive or archived.' });
       return;
     }
 
