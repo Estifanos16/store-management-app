@@ -287,6 +287,84 @@ const adminRoutes: FastifyPluginAsync = async (fastify) => {
     });
   });
 
+  fastify.get('/admin/users/:userId', {
+    schema: {
+      tags: ['Admin'],
+      summary: 'View user detail (SUPERADMIN)',
+      description: 'Returns full account info, every shop membership (including inactive), and recent audit activity involving the user. Requires SUPERADMIN.',
+      params: { type: 'object', required: ['userId'], properties: { userId: { type: 'string' } } },
+      response: { 200: { type: 'object', additionalProperties: true }, ...errorResponses },
+    },
+  }, async (request, reply) => {
+    const params = userIdParam.parse(request.params);
+
+    const user = await prisma.user.findUnique({
+      where: { id: params.userId },
+      include: {
+        // ALL memberships — active and inactive — so the admin sees the
+        // complete picture. Never includes passwordHash or tokens.
+        memberships: {
+          include: {
+            shop: { select: { id: true, name: true, status: true, currency: true } },
+            createdBy: { select: { id: true, name: true, email: true, platformRole: true } },
+          },
+          orderBy: { createdAt: 'asc' },
+        },
+        _count: { select: { memberships: true } },
+      },
+    });
+    if (!user) {
+      reply.code(404).send({ error: 'Not Found', message: 'User not found.' });
+      return;
+    }
+
+    // Activity = audit entries the user performed OR that targeted them as a
+    // member (memberUserId lives in the JSON metadata).
+    const activity = await prisma.auditLog.findMany({
+      where: {
+        OR: [
+          { actorUserId: user.id },
+          { metadata: { path: ['memberUserId'], equals: user.id } },
+        ],
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 20,
+    });
+
+    reply.send({
+      user: serializeUser(user),
+      memberships: user.memberships.map((m: any) => ({
+        membershipId: m.id,
+        shopId: m.shopId,
+        role: m.role,
+        active: m.active,
+        createdAt: m.createdAt,
+        shop: m.shop,
+        addedBy: m.createdBy ?? null,
+      })),
+      activity,
+    });
+  });
+
+  // Guards against deactivating/archiving the final active SUPERADMIN,
+  // which would lock everyone out of platform administration.
+  const assertNotLastSuperAdmin = async (tx: any, user: any, action: string) => {
+    if (user.platformRole !== 'SUPERADMIN' || !user.active || user.archivedAt) return;
+    const others = await tx.user.count({
+      where: {
+        platformRole: 'SUPERADMIN',
+        active: true,
+        archivedAt: null,
+        id: { not: user.id },
+      },
+    });
+    if (others === 0) {
+      const err: any = new Error(`Cannot ${action} the last active Super Admin account.`);
+      err.statusCode = 400;
+      throw err;
+    }
+  };
+
   fastify.patch('/admin/users/:userId/status', {
     schema: {
       tags: ['Admin'],
