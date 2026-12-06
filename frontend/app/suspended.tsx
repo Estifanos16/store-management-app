@@ -28,11 +28,11 @@ export default function SuspendedScreen() {
             size={64}
           />
           <Text style={[styles.title, { color: colors.text }]}>
-            Account Suspended
+            Account Unavailable
           </Text>
           <Text style={[styles.message, { color: colors.textSecondary }]}>
-            Your account has been suspended by the administrator. You cannot
-            access any shops or features until it is reactivated.
+            Your account has been suspended or archived by the administrator.
+            You cannot access any shops or features until it is reactivated.
           </Text>
           <Text style={[styles.hint, { color: colors.textSecondary }]}>
             If you believe this is a mistake, please contact your administrator.

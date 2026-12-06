@@ -137,7 +137,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   // drops the selected shop and returns to shop selection.
   useEffect(() => {
     setSuspensionHandler((code) => {
-      if (code === 'USER_SUSPENDED') {
+      if (code === 'USER_SUSPENDED' || code === 'USER_ARCHIVED') {
         setUser((current) => (current ? { ...current, active: false } : current));
         setCurrentShopState(null);
         void SecureStore.deleteItemAsync(SHOP_KEY);

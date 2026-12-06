@@ -40,16 +40,41 @@ export interface AdminUser {
   id: string;
   name: string;
   email: string;
+  phone?: string | null;
   active: boolean;
+  archivedAt?: string | null;
+  emailVerifiedAt?: string | null;
+  phoneVerifiedAt?: string | null;
+  verified?: boolean;
   mustChangePassword: boolean;
   platformRole?: 'SUPERADMIN' | null;
   memberships: {
+    membershipId?: string;
     shopId: string;
     role: 'OWNER' | 'SELLER';
     active: boolean;
+    createdAt?: string;
     shop?: { id: string; name: string; status: string };
   }[];
+  membershipCount?: number;
   createdAt: string;
+  updatedAt?: string;
+}
+
+export interface AdminUserMembership {
+  membershipId: string;
+  shopId: string;
+  role: 'OWNER' | 'SELLER';
+  active: boolean;
+  createdAt: string;
+  shop: { id: string; name: string; status: string; currency?: string };
+  addedBy?: { id: string; name: string; email: string } | null;
+}
+
+export interface AdminUserDetail {
+  user: AdminUser;
+  memberships: AdminUserMembership[];
+  activity: AdminAuditLog[];
 }
 
 export interface AdminMember {
@@ -121,6 +146,8 @@ export const adminApi = {
     pageSize?: number;
     q?: string;
     role?: 'OWNER' | 'SELLER' | 'SUPERADMIN';
+    status?: 'all' | 'active' | 'suspended' | 'archived';
+    verified?: 'verified' | 'unverified';
   } = {}): Promise<{ users: AdminUser[]; total: number; page: number; pageSize: number }> {
     const response = await fetch(
       `${API_BASE_URL}/api/admin/users${buildQuery({
@@ -128,11 +155,32 @@ export const adminApi = {
         pageSize: params.pageSize ?? 20,
         q: params.q,
         role: params.role,
+        status: params.status,
+        verified: params.verified,
       })}`,
       { headers: await getAuthHeaders() },
     );
     if (!response.ok) await parseError(response, 'Failed to load users');
     return await response.json();
+  },
+
+  async getUserDetail(userId: string): Promise<AdminUserDetail> {
+    const response = await fetch(`${API_BASE_URL}/api/admin/users/${userId}`, {
+      headers: await getAuthHeaders(),
+    });
+    if (!response.ok) await parseError(response, 'Failed to load user details');
+    return await response.json();
+  },
+
+  async setUserArchived(userId: string, archived: boolean): Promise<AdminUser> {
+    const response = await fetch(`${API_BASE_URL}/api/admin/users/${userId}/archive`, {
+      method: 'PATCH',
+      headers: await getAuthHeaders(),
+      body: JSON.stringify({ archived }),
+    });
+    if (!response.ok) await parseError(response, 'Failed to update archive status');
+    const data = await response.json();
+    return data.user;
   },
 
   async updateUserStatus(userId: string, active: boolean): Promise<AdminUser> {

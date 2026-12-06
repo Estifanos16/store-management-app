@@ -63,7 +63,7 @@ export const API_BASE_URL = resolveApiBaseUrl();
 // failed responses for the backend's `code` field and notify the registered
 // handler (AuthContext). The response is cloned before reading, so callers
 // still receive an unconsumed body.
-export type SuspensionCode = 'USER_SUSPENDED' | 'SHOP_SUSPENDED';
+export type SuspensionCode = 'USER_SUSPENDED' | 'USER_ARCHIVED' | 'SHOP_SUSPENDED';
 type SuspensionHandler = (code: SuspensionCode) => void;
 
 let suspensionHandler: SuspensionHandler | null = null;
@@ -89,7 +89,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     try {
       const body = await response.clone().json().catch(() => null);
       const code = body?.code;
-      if (code === 'USER_SUSPENDED' || code === 'SHOP_SUSPENDED') {
+      if (code === 'USER_SUSPENDED' || code === 'USER_ARCHIVED' || code === 'SHOP_SUSPENDED') {
         notifySuspension(code);
       }
     } catch {
