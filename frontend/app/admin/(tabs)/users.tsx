@@ -9,8 +9,11 @@ import {
   ActivityIndicator,
   RefreshControl,
   Alert,
+  Modal,
+  Pressable,
 } from 'react-native';
 import { SymbolView } from 'expo-symbols';
+import { useRouter } from 'expo-router';
 import { adminApi, AdminUser } from '@/src/services/api/adminApi';
 import { useAuth } from '@/src/contexts/AuthContext';
 import Colors from '@/constants/Colors';
@@ -18,18 +21,170 @@ import { useColorScheme } from '@/components/useColorScheme';
 import { Card, Button } from '@/src/components/common';
 
 const PAGE_SIZE = 20;
-const ROLE_FILTERS = [
-  { key: '', label: 'All' },
-  { key: 'OWNER', label: 'Owners' },
-  { key: 'SELLER', label: 'Sellers' },
-  { key: 'SUPERADMIN', label: 'Admins' },
-] as const;
 
-type RoleFilter = (typeof ROLE_FILTERS)[number]['key'];
+interface FilterOption {
+  key: string;
+  label: string;
+}
+
+const ROLE_OPTIONS: FilterOption[] = [
+  { key: '', label: 'All Roles' },
+  { key: 'SUPERADMIN', label: 'Super Admin' },
+  { key: 'OWNER', label: 'Owner' },
+  { key: 'SELLER', label: 'Seller' },
+];
+
+const STATUS_OPTIONS: FilterOption[] = [
+  { key: 'all', label: 'All Statuses' },
+  { key: 'active', label: 'Active' },
+  { key: 'suspended', label: 'Suspended' },
+  { key: 'archived', label: 'Archived' },
+];
+
+const VERIFIED_OPTIONS: FilterOption[] = [
+  { key: '', label: 'All Verification' },
+  { key: 'verified', label: 'Verified' },
+  { key: 'unverified', label: 'Unverified' },
+];
+
+type Theme = (typeof Colors)[keyof typeof Colors];
+
+// Compact dropdown selector shared by all three directory filters. Shows a
+// small field caption plus the selected option; tapping opens a modal list.
+function FilterSelect({
+  caption,
+  options,
+  value,
+  onSelect,
+  colors,
+}: {
+  caption: string;
+  options: FilterOption[];
+  value: string;
+  onSelect: (key: string) => void;
+  colors: Theme;
+}) {
+  const [open, setOpen] = useState(false);
+  const selected = options.find((o) => o.key === value) ?? options[0];
+
+  return (
+    <>
+      <TouchableOpacity
+        style={[styles.selectButton, { backgroundColor: colors.card, borderColor: colors.border }]}
+        onPress={() => setOpen(true)}
+        activeOpacity={0.7}
+      >
+        <Text style={[styles.selectCaption, { color: colors.textSecondary }]} numberOfLines={1}>
+          {caption}
+        </Text>
+        <View style={styles.selectValueRow}>
+          <Text style={[styles.selectValue, { color: colors.text }]} numberOfLines={1}>
+            {selected.label}
+          </Text>
+          <SymbolView
+            name={{ ios: 'chevron.down', android: 'keyboard_arrow_down', web: 'keyboard_arrow_down' }}
+            tintColor={colors.textSecondary}
+            size={14}
+          />
+        </View>
+      </TouchableOpacity>
+
+      <Modal visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)}>
+        <Pressable style={styles.modalBackdrop} onPress={() => setOpen(false)}>
+          <View style={[styles.modalCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+            <Text style={[styles.modalTitle, { color: colors.text }]}>{caption}</Text>
+            {options.map((option) => {
+              const isSelected = option.key === value;
+              return (
+                <TouchableOpacity
+                  key={option.key || 'all'}
+                  style={[
+                    styles.modalOption,
+                    isSelected && { backgroundColor: colors.primary + '22' },
+                  ]}
+                  onPress={() => {
+                    onSelect(option.key);
+                    setOpen(false);
+                  }}
+                >
+                  <Text
+                    style={[
+                      styles.modalOptionText,
+                      { color: isSelected ? colors.primary : colors.text },
+                    ]}
+                  >
+                    {option.label}
+                  </Text>
+                  {isSelected && (
+                    <SymbolView
+                      name={{ ios: 'checkmark', android: 'check', web: 'check' }}
+                      tintColor={colors.primary}
+                      size={16}
+                    />
+                  )}
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        </Pressable>
+      </Modal>
+    </>
+  );
+}
+
+// Distinct role labels across all memberships — a user can be OWNER in one
+// shop and SELLER in another, so never collapse to a single global role.
+const roleSummary = (user: AdminUser) => {
+  if (user.platformRole === 'SUPERADMIN') return 'Super Admin';
+  const roles = new Set(user.memberships.map((m) => (m.role === 'OWNER' ? 'Owner' : 'Seller')));
+  if (roles.size === 0) return 'No shop role';
+  return Array.from(roles).join(' · ');
+};
+
+// Mini "role sign" shown above the name, mirroring the shop icon used on the
+// shops screen. Each role gets a distinct icon AND color so OWNER, SELLER,
+// and users holding both are unmistakable at a glance.
+const roleSign = (user: AdminUser, colors: Theme) => {
+  if (user.platformRole === 'SUPERADMIN') {
+    return {
+      name: { ios: 'person.badge.shield.checkmark', android: 'admin_panel_settings', web: 'admin_panel_settings' } as const,
+      bg: colors.primary + '22',
+      fg: colors.primary,
+    };
+  }
+  const roles = new Set(user.memberships.map((m) => m.role));
+  if (roles.has('OWNER') && roles.has('SELLER')) {
+    return {
+      name: { ios: 'person.2', android: 'group', web: 'group' } as const,
+      bg: colors.infoBg,
+      fg: colors.info,
+    };
+  }
+  if (roles.has('OWNER')) {
+    return {
+      name: { ios: 'key', android: 'key', web: 'key' } as const,
+      bg: colors.warningBg,
+      fg: colors.warning,
+    };
+  }
+  if (roles.has('SELLER')) {
+    return {
+      name: { ios: 'cart', android: 'shopping_cart', web: 'shopping_cart' } as const,
+      bg: colors.successBg,
+      fg: colors.success,
+    };
+  }
+  return {
+    name: { ios: 'person', android: 'person', web: 'person' } as const,
+    bg: colors.neutralBg,
+    fg: colors.neutral,
+  };
+};
 
 export default function AdminUsersScreen() {
   const colorScheme = useColorScheme();
   const colors = Colors[colorScheme];
+  const router = useRouter();
   const { user: currentUser } = useAuth();
 
   const [users, setUsers] = useState<AdminUser[]>([]);
@@ -37,7 +192,9 @@ export default function AdminUsersScreen() {
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
-  const [roleFilter, setRoleFilter] = useState<RoleFilter>('');
+  const [roleFilter, setRoleFilter] = useState('');
+  const [statusFilter, setStatusFilter] = useState('all');
+  const [verifiedFilter, setVerifiedFilter] = useState('');
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -57,6 +214,8 @@ export default function AdminUsersScreen() {
         pageSize: PAGE_SIZE,
         q: debouncedSearch || undefined,
         role: (roleFilter || undefined) as 'OWNER' | 'SELLER' | 'SUPERADMIN' | undefined,
+        status: statusFilter as 'all' | 'active' | 'suspended' | 'archived',
+        verified: (verifiedFilter || undefined) as 'verified' | 'unverified' | undefined,
       });
       setUsers(data.users);
       setTotal(data.total);
@@ -67,7 +226,7 @@ export default function AdminUsersScreen() {
       setIsLoading(false);
       setIsRefreshing(false);
     }
-  }, [debouncedSearch, roleFilter]);
+  }, [debouncedSearch, roleFilter, statusFilter, verifiedFilter]);
 
   useEffect(() => {
     const timer = setTimeout(() => loadUsers(1), 0);
@@ -82,6 +241,11 @@ export default function AdminUsersScreen() {
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
   const handleToggleActive = (target: AdminUser) => {
+    if (target.archivedAt) {
+      // Archived accounts must be restored before activation is meaningful.
+      router.push({ pathname: '/admin/users/[id]', params: { id: target.id } });
+      return;
+    }
     const next = !target.active;
     if (target.id === currentUser?.id && !next) {
       Alert.alert('Not allowed', 'You cannot deactivate your own account.');
@@ -115,55 +279,52 @@ export default function AdminUsersScreen() {
 
   const renderUser = ({ item }: { item: AdminUser }) => {
     const isSelf = item.id === currentUser?.id;
-    const membershipLabel =
-      item.platformRole === 'SUPERADMIN'
-        ? 'Platform Admin'
-        : item.memberships
-            .map((m) => `${m.role === 'OWNER' ? 'Owner' : 'Seller'} @ ${m.shop?.name ?? 'Unknown shop'}`)
-            .join(', ') || 'No shop membership';
+    const archived = Boolean(item.archivedAt);
+    const accountActive = item.active && !archived;
+    const statusStyle = archived
+      ? { bg: colors.neutralBg, fg: colors.neutralText, label: 'Archived' }
+      : item.active
+        ? { bg: colors.successBg, fg: colors.successText, label: 'Active' }
+        : { bg: colors.errorBg, fg: colors.errorText, label: 'Suspended' };
+    const sign = roleSign(item, colors);
 
     return (
-      <Card style={styles.userCard}>
-        <View style={styles.userHeader}>
-          <View style={styles.userInfo}>
-            <Text style={[styles.userName, { color: colors.text }]}>
-              {item.name}
-              {isSelf ? ' (you)' : ''}
-            </Text>
-            <Text style={[styles.userEmail, { color: colors.textSecondary }]}>{item.email}</Text>
-          </View>
-          <View style={styles.badges}>
-            {item.platformRole === 'SUPERADMIN' && (
-              <View style={[styles.badge, { backgroundColor: colors.primary }]}>
-                <Text style={styles.badgeText}>ADMIN</Text>
+      <TouchableOpacity
+        activeOpacity={0.7}
+        onPress={() => router.push({ pathname: '/admin/users/[id]', params: { id: item.id } })}
+      >
+        <Card style={styles.userCard}>
+          <View style={styles.userHeader}>
+            <View style={styles.userHeaderLeft}>
+              <View style={[styles.roleBadge, { backgroundColor: sign.bg }]}>
+                <SymbolView name={sign.name} tintColor={sign.fg} size={20} />
               </View>
-            )}
-            <View
-              style={[
-                styles.statusPill,
-                { backgroundColor: item.active ? colors.success : colors.textSecondary },
-              ]}
-            >
-              <Text style={styles.statusPillText}>{item.active ? 'Active' : 'Inactive'}</Text>
+              <View style={styles.userInfo}>
+                <Text style={[styles.userName, { color: colors.text }]}>
+                  {item.name}
+                  {isSelf ? ' (you)' : ''}
+                </Text>
+                <Text style={[styles.userRoles, { color: colors.textSecondary }]} numberOfLines={1}>
+                  {roleSummary(item)} · {item.membershipCount ?? item.memberships.length} shop
+                  {(item.membershipCount ?? item.memberships.length) === 1 ? '' : 's'}
+                </Text>
+              </View>
+            </View>
+            <View style={[styles.statusChip, { backgroundColor: statusStyle.bg }]}>
+              <Text style={[styles.statusChipText, { color: statusStyle.fg }]}>{statusStyle.label}</Text>
             </View>
           </View>
-        </View>
-        <Text style={[styles.membership, { color: colors.textSecondary }]} numberOfLines={2}>
-          {membershipLabel}
-        </Text>
-        {item.mustChangePassword && (
-          <Text style={[styles.pwdPending, { color: colors.warningText }]}>Password change pending</Text>
-        )}
-        <View style={styles.userActions}>
-          <Button
-            title={item.active ? 'Deactivate' : 'Activate'}
-            onPress={() => handleToggleActive(item)}
-            variant={item.active ? 'outline' : 'primary'}
-            disabled={updatingId === item.id || (isSelf && item.active)}
-            style={styles.actionButton}
-          />
-        </View>
-      </Card>
+          <View style={styles.userActions}>
+            <Button
+              title={accountActive ? 'Deactivate' : archived ? 'Archived' : 'Activate'}
+              onPress={() => handleToggleActive(item)}
+              variant={accountActive ? 'outline' : 'primary'}
+              disabled={updatingId === item.id || archived || (isSelf && accountActive)}
+              style={styles.actionButton}
+            />
+          </View>
+        </Card>
+      </TouchableOpacity>
     );
   };
 
@@ -178,38 +339,36 @@ export default function AdminUsersScreen() {
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
       <View style={styles.header}>
-        <Text style={[styles.title, { color: colors.text }]}>Users</Text>
         <TextInput
           style={[styles.search, { backgroundColor: colors.card, borderColor: colors.border, color: colors.text }]}
-          placeholder="Search name or email..."
+          placeholder="Search name, email, or phone..."
           placeholderTextColor={colors.textSecondary}
           value={search}
           onChangeText={setSearch}
           autoCapitalize="none"
         />
-        <View style={styles.filters}>
-          {ROLE_FILTERS.map((f) => (
-            <TouchableOpacity
-              key={f.key}
-              style={[
-                styles.filterChip,
-                {
-                  backgroundColor: roleFilter === f.key ? colors.primary : colors.card,
-                  borderColor: colors.border,
-                },
-              ]}
-              onPress={() => setRoleFilter(f.key)}
-            >
-              <Text
-                style={[
-                  styles.filterText,
-                  { color: roleFilter === f.key ? '#FFFFFF' : colors.textSecondary },
-                ]}
-              >
-                {f.label}
-              </Text>
-            </TouchableOpacity>
-          ))}
+        <View style={styles.filtersRow}>
+          <FilterSelect
+            caption="ROLE"
+            options={ROLE_OPTIONS}
+            value={roleFilter}
+            onSelect={setRoleFilter}
+            colors={colors}
+          />
+          <FilterSelect
+            caption="STATUS"
+            options={STATUS_OPTIONS}
+            value={statusFilter}
+            onSelect={setStatusFilter}
+            colors={colors}
+          />
+          <FilterSelect
+            caption="VERIFY"
+            options={VERIFIED_OPTIONS}
+            value={verifiedFilter}
+            onSelect={setVerifiedFilter}
+            colors={colors}
+          />
         </View>
       </View>
 
@@ -270,7 +429,6 @@ const styles = StyleSheet.create({
   container: { flex: 1 },
   loading: { flex: 1, justifyContent: 'center' },
   header: { padding: 20, paddingBottom: 8 },
-  title: { fontSize: 28, fontWeight: '700', letterSpacing: -0.5, marginBottom: 12 },
   search: {
     borderRadius: 12,
     borderWidth: 1,
@@ -279,29 +437,61 @@ const styles = StyleSheet.create({
     fontSize: 15,
     marginBottom: 12,
   },
-  filters: { flexDirection: 'row', gap: 8, flexWrap: 'wrap' },
-  filterChip: {
+  filtersRow: { flexDirection: 'row', gap: 8 },
+  selectButton: {
+    flex: 1,
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+  },
+  selectCaption: { fontSize: 10, fontWeight: '700', letterSpacing: 0.5, marginBottom: 2 },
+  selectValueRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 4 },
+  selectValue: { fontSize: 13, fontWeight: '600', flexShrink: 1 },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.4)',
+    justifyContent: 'center',
+    padding: 32,
+  },
+  modalCard: {
     borderRadius: 16,
     borderWidth: 1,
-    paddingHorizontal: 14,
-    paddingVertical: 6,
+    padding: 12,
   },
-  filterText: { fontSize: 13, fontWeight: '600' },
+  modalTitle: { fontSize: 13, fontWeight: '700', letterSpacing: 0.5, marginBottom: 8, marginLeft: 4 },
+  modalOption: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 12,
+    paddingVertical: 12,
+    borderRadius: 10,
+  },
+  modalOptionText: { fontSize: 15, fontWeight: '600' },
   listContent: { padding: 20, paddingTop: 8 },
-  userCard: { marginBottom: 12 },
-  userHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' },
-  userInfo: { flex: 1, marginRight: 8 },
-  userName: { fontSize: 16, fontWeight: '700' },
-  userEmail: { fontSize: 13, marginTop: 2 },
-  badges: { flexDirection: 'row', gap: 6, alignItems: 'center' },
-  badge: { borderRadius: 10, paddingHorizontal: 8, paddingVertical: 3 },
-  badgeText: { color: '#FFFFFF', fontSize: 10, fontWeight: '700' },
-  statusPill: { borderRadius: 12, paddingHorizontal: 10, paddingVertical: 4 },
-  statusPillText: { color: '#FFFFFF', fontSize: 11, fontWeight: '700' },
-  membership: { fontSize: 13, marginTop: 8 },
-  pwdPending: { fontSize: 12, fontWeight: '600', marginTop: 4 },
-  userActions: { marginTop: 10, alignItems: 'flex-end' },
-  actionButton: { minHeight: 40, paddingVertical: 8, paddingHorizontal: 16 },
+  userCard: { marginBottom: 6, padding: 10 },
+  userHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  userHeaderLeft: { flexDirection: 'row', alignItems: 'center', flex: 1, marginRight: 8 },
+  roleBadge: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 10,
+  },
+  userInfo: { flex: 1 },
+  userName: { fontSize: 15, fontWeight: '700' },
+  userRoles: { fontSize: 12, marginTop: 1 },
+  statusChip: {
+    borderRadius: 10,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+  },
+  statusChipText: { fontSize: 10, fontWeight: '700' },
+  userActions: { marginTop: 8, alignItems: 'flex-end' },
+  actionButton: { minHeight: 34, paddingVertical: 6, paddingHorizontal: 12 },
   pagination: {
     flexDirection: 'row',
     alignItems: 'center',
