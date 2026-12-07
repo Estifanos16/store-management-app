@@ -114,13 +114,20 @@ const allUsers: Record<string, any> = {
   'user-admin': superadminUser,
 };
 
-const applyMemberships = (user: any) => ({
-  ...user,
-  memberships: (user.memberships ?? []).filter((m: any) => m.active).map((m: any) => ({
-    ...m,
-    shop: m.shop,
-  })),
-});
+// Mirrors Prisma's memberships include: callers that pass
+// `where: { active: true }` (requireAuth, change-password, profile) get only
+// active memberships; /auth/login and /auth/me request ALL memberships so
+// the client can render blocked shops in the selector.
+const applyMemberships = (user: any, include?: any) => {
+  const memberships = user.memberships ?? [];
+  const activeOnly = include?.memberships?.where?.active === true;
+  return {
+    ...user,
+    memberships: (activeOnly ? memberships.filter((m: any) => m.active) : memberships).map(
+      (m: any) => ({ ...m, shop: m.shop }),
+    ),
+  };
+};
 
 vi.mock('../src/lib/prisma.js', () => {
   const tx = {
@@ -161,14 +168,14 @@ vi.mock('../src/lib/prisma.js', () => {
   return {
     default: {
       user: {
-        findUnique: vi.fn(async ({ where }: any) => {
+        findUnique: vi.fn(async ({ where, include }: any) => {
           if (where?.email) {
             const emailNeedle = String(where.email).toLowerCase();
             const found = Object.values(allUsers).find((u) => u.email === emailNeedle);
-            return found ? applyMemberships(found) : null;
+            return found ? applyMemberships(found, include) : null;
           }
           const found = allUsers[where?.id];
-          return found ? applyMemberships(found) : null;
+          return found ? applyMemberships(found, include) : null;
         }),
         findFirst: vi.fn(async ({ where }: any = {}) => {
           if (where?.email) {
@@ -580,6 +587,25 @@ describe('Seller account management, first login, and shop isolation', () => {
     expect(login.statusCode).toBe(200);
     expect(login.json().user.active).toBe(true);
 
+    // Login returns ALL memberships — the deactivated shop-1 membership is
+    // present with active:false so the client can render it as blocked.
+    const loginMemberships = login.json().user.memberships;
+    expect(loginMemberships).toHaveLength(2);
+    expect(loginMemberships.find((m: any) => m.shopId === 'shop-1').active).toBe(false);
+    expect(loginMemberships.find((m: any) => m.shopId === 'shop-2').active).toBe(true);
+
+    // /me behaves the same way for session restores.
+    const me = await app.inject({
+      method: 'GET',
+      url: '/api/auth/me',
+      headers: headers(sellerToken),
+    });
+    expect(me.statusCode).toBe(200);
+    const meMemberships = me.json().memberships;
+    expect(meMemberships).toHaveLength(2);
+    expect(meMemberships.find((m: any) => m.shopId === 'shop-1').active).toBe(false);
+    expect(meMemberships.find((m: any) => m.shopId === 'shop-2').active).toBe(true);
+
     // Shop-1 access is denied (membership inactive), Shop-2 still works.
     const shop1 = await app.inject({
       method: 'GET',
@@ -587,6 +613,7 @@ describe('Seller account management, first login, and shop isolation', () => {
       headers: headers(sellerToken),
     });
     expect(shop1.statusCode).toBe(403);
+    expect(shop1.json().code).toBe('SHOP_ACCESS_DENIED');
 
     const shop2 = await app.inject({
       method: 'GET',

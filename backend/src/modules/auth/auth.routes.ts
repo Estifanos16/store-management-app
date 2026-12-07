@@ -40,6 +40,7 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
     memberships: user.memberships?.map((membership: any) => ({
       shopId: membership.shopId,
       role: membership.role,
+      active: membership.active ?? true,
       shop: membership.shop,
     })) ?? [],
   });
@@ -175,8 +176,11 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
     const user = await prisma.user.findUnique({
       where: { email: body.email.toLowerCase() },
       include: {
+        // ALL memberships — including deactivated ones — so the client can
+        // render blocked shops in the selector. Access itself is still
+        // enforced per-request by requireShopAccess against active
+        // memberships only.
         memberships: {
-          where: { active: true },
           include: { shop: true },
         },
       },
@@ -317,7 +321,9 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
     const user = await prisma.user.findUnique({
       where: { id: requestUser.id },
       include: {
-        memberships: { where: { active: true }, include: { shop: true } },
+        // All memberships, active flag included — the shop selector needs
+        // blocked shops visible after re-login.
+        memberships: { include: { shop: true } },
       },
     });
 
