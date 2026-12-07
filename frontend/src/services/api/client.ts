@@ -63,7 +63,11 @@ export const API_BASE_URL = resolveApiBaseUrl();
 // failed responses for the backend's `code` field and notify the registered
 // handler (AuthContext). The response is cloned before reading, so callers
 // still receive an unconsumed body.
-export type SuspensionCode = 'USER_SUSPENDED' | 'USER_ARCHIVED' | 'SHOP_SUSPENDED';
+export type SuspensionCode =
+  | 'USER_SUSPENDED'
+  | 'USER_ARCHIVED'
+  | 'SHOP_SUSPENDED'
+  | 'SHOP_ACCESS_DENIED';
 type SuspensionHandler = (code: SuspensionCode) => void;
 
 let suspensionHandler: SuspensionHandler | null = null;
@@ -72,6 +76,21 @@ const NOTIFY_DEDUPE_MS = 2000;
 
 export function setSuspensionHandler(handler: SuspensionHandler | null): void {
   suspensionHandler = handler;
+}
+
+// One-shot message for the login screen (e.g. "your shop access was
+// revoked"). Set by AuthContext during forced logout; consumed once by
+// login.tsx on mount. Survives navigation races that URL params cannot.
+let pendingLoginNotice: string | null = null;
+
+export function setPendingLoginNotice(notice: string | null): void {
+  pendingLoginNotice = notice;
+}
+
+export function consumePendingLoginNotice(): string | null {
+  const notice = pendingLoginNotice;
+  pendingLoginNotice = null;
+  return notice;
 }
 
 const notifySuspension = (code: SuspensionCode) => {
@@ -89,7 +108,12 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     try {
       const body = await response.clone().json().catch(() => null);
       const code = body?.code;
-      if (code === 'USER_SUSPENDED' || code === 'USER_ARCHIVED' || code === 'SHOP_SUSPENDED') {
+      if (
+        code === 'USER_SUSPENDED' ||
+        code === 'USER_ARCHIVED' ||
+        code === 'SHOP_SUSPENDED' ||
+        code === 'SHOP_ACCESS_DENIED'
+      ) {
         notifySuspension(code);
       }
     } catch {

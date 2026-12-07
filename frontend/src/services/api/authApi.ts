@@ -103,6 +103,7 @@ interface BackendUser {
   memberships: Array<{
     shopId: string;
     role: 'OWNER' | 'SELLER';
+    active?: boolean;
     shop: {
       id: string;
       name: string;
@@ -120,7 +121,12 @@ const shouldUseMock = async (): Promise<boolean> => {
 
 const convertBackendUser = (backendUser: BackendUser): User => {
   const isSuperAdmin = backendUser.platformRole === 'SUPERADMIN';
-  const membership = backendUser.memberships?.[0];
+  // The backend returns ALL memberships (blocked ones included). Prefer an
+  // active membership when deriving the display role/shop — a deactivated
+  // membership must not define the user's current shop role.
+  const membership =
+    backendUser.memberships?.find((m) => m.active !== false) ??
+    backendUser.memberships?.[0];
   return {
     id: backendUser.id,
     name: backendUser.name,
