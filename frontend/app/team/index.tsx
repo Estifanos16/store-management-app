@@ -33,7 +33,12 @@ export default function TeamScreen() {
   const [search, setSearch] = useState('');
 
   const loadTeam = useCallback(async () => {
-    if (!currentShop) return;
+    if (!currentShop) {
+      setMembers([]);
+      setIsLoading(false);
+      setIsRefreshing(false);
+      return;
+    }
     try {
       setError(null);
       const data = await teamApi.getTeam(currentShop.id);
@@ -78,6 +83,17 @@ export default function TeamScreen() {
       ],
     );
   };
+
+  if (!currentShop) {
+    return (
+      <View style={[styles.container, { backgroundColor: colors.background }]}>
+        <Text style={[styles.title, { color: colors.text }]}>Team</Text>
+        <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
+          Select a shop to manage its members.
+        </Text>
+      </View>
+    );
+  }
 
   if (!isOwner) {
     return (
