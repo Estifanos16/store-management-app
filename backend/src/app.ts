@@ -11,6 +11,7 @@ import salesRoutes from './modules/sales/sales.routes.js';
 import returnsRoutes from './modules/returns/returns.routes.js';
 import expensesRoutes from './modules/expenses/expenses.routes.js';
 import reportsRoutes from './modules/reports/reports.routes.js';
+import sellerReportsRoutes from './modules/reports/sellerReports.routes.js';
 import syncRoutes from './modules/sync/sync.routes.js';
 import teamRoutes from './modules/team/team.routes.js';
 import adminRoutes from './modules/admin/admin.routes.js';
@@ -276,6 +277,7 @@ export async function buildServer() {
   await app.register(returnsRoutes, { prefix: '/api' });
   await app.register(expensesRoutes, { prefix: '/api' });
   await app.register(reportsRoutes, { prefix: '/api' });
+  await app.register(sellerReportsRoutes, { prefix: '/api' });
   await app.register(syncRoutes, { prefix: '/api' });
   await app.register(teamRoutes, { prefix: '/api' });
   await app.register(adminRoutes, { prefix: '/api' });
