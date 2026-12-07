@@ -13,6 +13,7 @@ import { reportsApi } from '@/src/services/api/reportsApi';
 import Colors from '@/constants/Colors';
 import { useColorScheme } from '@/components/useColorScheme';
 import { Card, StatTile } from '@/src/components/common';
+import { SellerPerformanceSection } from '@/src/components/reports/SellerPerformanceSection';
 
 export default function ReportsScreen() {
   const colorScheme = useColorScheme();
@@ -176,6 +177,12 @@ export default function ReportsScreen() {
           </>
         )}
 
+        {isOwner && (
+          <View style={styles.sellerSection}>
+            <SellerPerformanceSection />
+          </View>
+        )}
+
         {!isOwner && !profitData && (
           <Card style={styles.emptyCard}>
             <SymbolView
@@ -314,6 +321,10 @@ const styles = StyleSheet.create({
   marginValue: {
     fontSize: 18,
     fontWeight: '700',
+  },
+  sellerSection: {
+    marginTop: 8,
+    marginBottom: 24,
   },
   emptyCard: {
     padding: 32,
