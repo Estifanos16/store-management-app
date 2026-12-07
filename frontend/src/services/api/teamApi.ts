@@ -5,6 +5,7 @@ export interface TeamMember {
   userId: string;
   name: string;
   email: string;
+  phone?: string | null;
   role: 'OWNER' | 'SELLER';
   membershipActive: boolean;
   userActive: boolean;
