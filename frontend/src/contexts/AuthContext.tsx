@@ -3,7 +3,7 @@ import * as SecureStore from 'expo-secure-store';
 import { router } from 'expo-router';
 import { User } from '../types/auth';
 import { authApi } from '../services/api/authApi';
-import { setSuspensionHandler } from '../services/api/client';
+import { setSuspensionHandler, setPendingLoginNotice } from '../services/api/client';
 
 interface Shop {
   id: string;
@@ -145,10 +145,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     refreshUserRef.current = refreshUser;
   });
 
-  // Central handling for backend suspension signals (see client.ts fetch
-  // interceptor). USER_SUSPENDED flips the in-memory user to inactive so the
-  // root navigation guard routes to /suspended immediately; SHOP_SUSPENDED
-  // drops the selected shop and returns to shop selection.
+  // Central handling for backend access signals (see client.ts fetch
+  // interceptor). USER_SUSPENDED/USER_ARCHIVED flip the in-memory user to
+  // inactive so the root guard routes to /suspended; SHOP_SUSPENDED drops
+  // the selected shop and returns to the selector; SHOP_ACCESS_DENIED means
+  // the membership behind the current shop was deactivated — the session is
+  // revoked entirely and the user must log in again, even if they belong to
+  // other shops.
   useEffect(() => {
     setSuspensionHandler((code) => {
       if (code === 'USER_SUSPENDED' || code === 'USER_ARCHIVED') {
@@ -159,9 +162,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setCurrentShopState(null);
         void SecureStore.deleteItemAsync(SHOP_KEY);
         // Rebuild memberships so the suspended shop shows its new status and
-        // other active shops remain selectable.
+        // remains visible (blocked) in the selector. No fallback shop is
+        // auto-selected — the user picks explicitly.
         void refreshUserRef.current();
         router.replace('/shop-selection');
+      } else if (code === 'SHOP_ACCESS_DENIED') {
+        // Membership deactivated: full logout (revokes the refresh token)
+        // and back to login with an explanation. Other memberships are NOT
+        // touched — they reappear normally on the next login.
+        setPendingLoginNotice('membership-deactivated');
+        void logout().finally(() => {
+          router.replace('/login');
+        });
       }
     });
     return () => setSuspensionHandler(null);

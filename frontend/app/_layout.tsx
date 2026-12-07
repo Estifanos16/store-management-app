@@ -155,7 +155,9 @@ function RootLayoutNav({ isAuthenticated, user }: { isAuthenticated: boolean; us
     // The '/' redirect applies only on the cold-start evaluation.
     if (pathname === '/verify' || pathname === '/change-password' || (pathname === '/' && coldStart)) {
       const memberships = effectiveUser.memberships ?? [];
-      const enterable = memberships.filter((m: any) => m.shop?.status !== 'SUSPENDED');
+      const enterable = memberships.filter(
+        (m: any) => m.active !== false && m.shop?.status !== 'SUSPENDED',
+      );
       router.replace(
         isSuperAdminUser
           ? '/admin/overview'

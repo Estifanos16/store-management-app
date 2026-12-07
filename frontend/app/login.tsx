@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   View,
   Text,
@@ -12,6 +12,7 @@ import {
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { authApi } from '../src/services/api/authApi';
+import { consumePendingLoginNotice } from '../src/services/api/client';
 import { useAuth } from '../src/contexts/AuthContext';
 import Colors from '../constants/Colors';
 import { useColorScheme } from '../components/useColorScheme';
@@ -24,6 +25,18 @@ export default function LoginScreen() {
   const router = useRouter();
   const colorScheme = useColorScheme();
   const { refreshUser } = useAuth();
+
+  // One-shot notice left by AuthContext when a shop-membership revocation
+  // forced a logout (e.g. "your access to the selected shop was removed").
+  useEffect(() => {
+    const notice = consumePendingLoginNotice();
+    if (notice === 'membership-deactivated') {
+      Alert.alert(
+        'Shop Access Removed',
+        'Your access to the selected shop was deactivated. Please log in again to choose a shop.',
+      );
+    }
+  }, []);
 
   const handleLogin = async () => {
     if (!identifier.trim() || !password.trim()) {
@@ -59,15 +72,15 @@ export default function LoginScreen() {
               router.replace('/admin/overview');
             } else {
               // Direct entry only when the user belongs to exactly ONE shop
-              // and it is active. Any additional membership — including
-              // suspended shops, which must stay visible — routes to the
-              // selector so nothing is hidden.
+              // and it is enterable (active membership, non-suspended shop).
+              // Blocked or additional memberships always route to the
+              // selector so nothing is hidden and selection stays explicit.
               const memberships = response.user.memberships ?? [];
-              const activeMemberships = memberships.filter(
-                (m: any) => m.shop?.status !== 'SUSPENDED',
+              const enterableMemberships = memberships.filter(
+                (m: any) => m.active !== false && m.shop?.status !== 'SUSPENDED',
               );
               router.replace(
-                memberships.length === 1 && activeMemberships.length === 1
+                memberships.length === 1 && enterableMemberships.length === 1
                   ? '/(tabs)'
                   : '/shop-selection',
               );
