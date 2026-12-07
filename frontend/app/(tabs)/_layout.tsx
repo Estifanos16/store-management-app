@@ -122,11 +122,13 @@ export default function TabLayout() {
           ),
         }}
       />
+      {/* Settings lives behind the header gear button (/modal); the tab
+          screen is a placeholder kept reachable but hidden from the tab bar. */}
       <Tabs.Screen
         name="settings"
         options={{
           title: 'Settings',
-          href: isOwner ? undefined : null,
+          href: null,
           headerRight: () => <HeaderGearButton />,
           tabBarIcon: ({ color }) => (
             <SymbolView
