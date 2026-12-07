@@ -180,7 +180,7 @@ export default function ModalScreen() {
           </TouchableOpacity>
 
           {isOwner && (
-            <TouchableOpacity style={[styles.settingRow, { borderBottomColor: colors.border }]} onPress={() => router.push('/team/index')}>
+            <TouchableOpacity style={[styles.settingRow, { borderBottomColor: colors.border }]} onPress={() => router.push('/team')}>
               <SymbolView
                 name={{ ios: 'person.2', android: 'group', web: 'group' }}
                 tintColor={colors.primary}
