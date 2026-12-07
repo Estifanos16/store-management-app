@@ -21,17 +21,45 @@ export interface ReturnAdjustment {
   unmatched: number;
 }
 
+// Resolves one return record to its original sale line and computes the
+// refundable revenue / cost / profit share, using the same proportional
+// sale-level-discount allocation as computeReturnAdjustments. Returns null
+// for unmatched records (null/legacy saleId, non-completed sale, or no
+// matching line).
+export function resolveReturnLine(record: any) {
+  const sale = record?.sale;
+  const line = sale?.status === 'COMPLETED'
+    ? sale.saleItems?.find((si: any) => si.itemId === record.itemId)
+    : undefined;
+
+  if (!sale || !line) return null;
+
+  const lineTotalSum = (sale.saleItems ?? []).reduce(
+    (sum: number, si: any) => sum + Number(si.totalAmount ?? 0),
+    0,
+  );
+  const ratio = lineTotalSum > 0 ? Number(sale.totalAmount ?? 0) / lineTotalSum : 0;
+  const revenue = Number(line.totalAmount ?? 0) * ratio;
+  const cost = Number(line.costPrice ?? 0) * (line.quantity ?? 1);
+
+  return {
+    saleId: sale.id,
+    sellerId: sale.sellerId ?? null,
+    productId: line.productId ?? null,
+    productName: line.product?.name ?? null,
+    revenue,
+    cost,
+    profit: revenue - cost,
+  };
+}
+
 export function computeReturnAdjustments(records: any[]): ReturnAdjustment {
   const seen = new Set<string>();
   const adj: ReturnAdjustment = { revenue: 0, cost: 0, profit: 0, matched: 0, unmatched: 0 };
 
   for (const record of records ?? []) {
-    const sale = record?.sale;
-    const line = sale?.status === 'COMPLETED'
-      ? sale.saleItems?.find((si: any) => si.itemId === record.itemId)
-      : undefined;
-
-    if (!sale || !line) {
+    const resolved = resolveReturnLine(record);
+    if (!resolved) {
       adj.unmatched += 1;
       continue;
     }
@@ -42,17 +70,9 @@ export function computeReturnAdjustments(records: any[]): ReturnAdjustment {
     if (seen.has(key)) continue;
     seen.add(key);
 
-    const lineTotalSum = (sale.saleItems ?? []).reduce(
-      (sum: number, si: any) => sum + Number(si.totalAmount ?? 0),
-      0,
-    );
-    const ratio = lineTotalSum > 0 ? Number(sale.totalAmount ?? 0) / lineTotalSum : 0;
-    const refund = Number(line.totalAmount ?? 0) * ratio;
-    const lineCost = Number(line.costPrice ?? 0) * (line.quantity ?? 1);
-
-    adj.revenue += refund;
-    adj.cost += lineCost;
-    adj.profit += refund - lineCost;
+    adj.revenue += resolved.revenue;
+    adj.cost += resolved.cost;
+    adj.profit += resolved.profit;
     adj.matched += 1;
   }
 
