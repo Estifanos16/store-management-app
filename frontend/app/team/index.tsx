@@ -336,6 +336,17 @@ export default function TeamScreen() {
                 </TouchableOpacity>
               </View>
             )}
+            {expandedId === item.userId && item.role === 'SELLER' && (
+              <Button
+                title="See Performance Report"
+                variant="outline"
+                onPress={() =>
+                  router.push({ pathname: '/reports/seller/[sellerId]', params: { sellerId: item.userId } })
+                }
+                icon={{ ios: 'chart.bar', android: 'bar_chart', web: 'bar_chart' }}
+                style={styles.performanceButton}
+              />
+            )}
           </Card>
         )}
         ListEmptyComponent={
@@ -409,6 +420,9 @@ const styles = StyleSheet.create({
   },
   removeActionButton: {
     marginTop: 0,
+  },
+  performanceButton: {
+    marginTop: 8,
   },
   actionButtonText: { fontSize: 12, fontWeight: '600' },
   emptyCard: { padding: 32, alignItems: 'center' },
