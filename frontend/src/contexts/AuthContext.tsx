@@ -11,6 +11,9 @@ interface Shop {
   currency: string;
   role: 'OWNER' | 'SELLER';
   status?: 'ACTIVE' | 'SUSPENDED';
+  // False when the user's membership in this shop was deactivated. Blocked
+  // shops stay visible in the selector but can never be entered.
+  membershipActive?: boolean;
 }
 
 interface AuthContextType {
@@ -70,22 +73,33 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const userData = await authApi.getCurrentUser();
       setUser(userData);
 
-      // Rebuild the shop list from the authenticated user's memberships.
-      // This is the authoritative source — persisted SecureStore values may
-      // belong to a previously logged-in account.
+      // Rebuild the shop list from ALL of the authenticated user's
+      // memberships — active AND deactivated — so the shop selector can show
+      // blocked shops with their status. This is the authoritative source;
+      // persisted SecureStore values may belong to a previous account.
       const userShops: Shop[] = (userData.memberships ?? []).map((m: any) => ({
         id: m.shopId,
         name: m.shop?.name || 'Unknown Shop',
         currency: m.shop?.currency || 'ETB',
         role: m.role,
         status: m.shop?.status === 'SUSPENDED' ? 'SUSPENDED' : 'ACTIVE',
+        membershipActive: m.active !== false,
       }));
       setShops(userShops);
       await SecureStore.setItemAsync(SHOPS_KEY, JSON.stringify(userShops));
 
+      // A shop is enterable only when the membership is active AND the shop
+      // itself is not suspended. The backend re-validates both on every
+      // request — this is only for navigation.
+      const enterableShops = userShops.filter(
+        (shop) => shop.membershipActive !== false && shop.status !== 'SUSPENDED',
+      );
+
       // Validate the persisted current shop against the fresh memberships.
-      // A shop selected under a different account must never survive a
-      // session change — the backend would (correctly) reject it with 403.
+      // A shop selected under a different account — or one whose membership
+      // was deactivated / shop suspended since — must never silently carry
+      // over: the user is sent back to the selector instead of being
+      // switched into another shop.
       const savedRaw = await SecureStore.getItemAsync(SHOP_KEY);
       let savedShop: Shop | null = null;
       try {
@@ -93,20 +107,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       } catch {
         savedShop = null;
       }
-      // A suspended shop must never become the active shop — even if it was
-      // persisted before the suspension. Prefer the saved shop only when it
-      // is still active; otherwise fall back to the first active membership.
-      const activeShops = userShops.filter((shop) => shop.status !== 'SUSPENDED');
-      const validShop = activeShops.find((shop) => shop.id === savedShop?.id)
-        ?? activeShops[0]
-        ?? null;
+      const validShop = enterableShops.find((shop) => shop.id === savedShop?.id) ?? null;
 
       if (validShop) {
         // Normalize the persisted record (role/currency may have changed).
         await setCurrentShop(validShop);
+      } else if (userShops.length === 1 && enterableShops.length === 1) {
+        // Exactly one membership and it is enterable: there is no "other
+        // shop" to switch to, so keep the single-shop convenience entry even
+        // when a stale persisted selection existed. Any additional or
+        // blocked membership routes through the explicit selector instead.
+        await setCurrentShop(enterableShops[0]);
       } else {
-        // Stale, suspended, or absent selection: clear it. Users whose shops
-        // are all suspended end up with currentShop = null.
+        // Stale, blocked, suspended, or absent selection: clear it. The user
+        // must explicitly pick a shop — never auto-switch to another one.
         await SecureStore.deleteItemAsync(SHOP_KEY);
         setCurrentShopState(null);
       }
