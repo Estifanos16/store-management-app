@@ -290,38 +290,51 @@ export default function TeamScreen() {
                 <DetailRow label="Added by" value={addedByLabel(item)} colors={colors} />
               </View>
             )}
-            {item.role === 'SELLER' && item.userId !== user?.id && (
-              <TouchableOpacity
-                style={[styles.toggleButton, { borderColor: isActive(item) ? colors.error : colors.primary }]}
-                onPress={() => toggleActive(item)}
-                disabled={updatingId === item.userId}
-              >
-                {updatingId === item.userId ? (
-                  <ActivityIndicator size="small" color={colors.primary} />
-                ) : (
-                  <>
-                    <SymbolView
-                      name={isActive(item)
-                        ? { ios: 'person.crop.circle.badge.xmark', android: 'person_off', web: 'person_off' }
-                        : { ios: 'person.crop.circle.badge.checkmark', android: 'person', web: 'person' }}
-                      tintColor={isActive(item) ? colors.error : colors.primary}
-                      size={18}
-                    />
-                    <Text style={[styles.toggleText, { color: isActive(item) ? colors.error : colors.primary }]}>
-                      {isActive(item) ? 'Deactivate' : 'Activate'}
-                    </Text>
-                  </>
-                )}
-              </TouchableOpacity>
-            )}
             {item.role === 'SELLER' && (
-              <TouchableOpacity
-                style={[styles.removeButton, { borderColor: colors.error }]}
-                onPress={() => removeMember(item)}
-                disabled={updatingId === item.userId}
-              >
-                <Text style={[styles.toggleText, { color: colors.error }]}>Remove from shop</Text>
-              </TouchableOpacity>
+              <View style={styles.actionsRow}>
+                {item.userId !== user?.id && (
+                  <TouchableOpacity
+                    style={[
+                      styles.actionButton,
+                      { borderColor: isActive(item) ? colors.error : colors.primary },
+                    ]}
+                    onPress={() => toggleActive(item)}
+                    disabled={updatingId === item.userId}
+                  >
+                    {updatingId === item.userId ? (
+                      <ActivityIndicator size="small" color={colors.primary} />
+                    ) : (
+                      <>
+                        <SymbolView
+                          name={isActive(item)
+                            ? { ios: 'person.crop.circle.badge.xmark', android: 'person_off', web: 'person_off' }
+                            : { ios: 'person.crop.circle.badge.checkmark', android: 'person', web: 'person' }}
+                          tintColor={isActive(item) ? colors.error : colors.primary}
+                          size={16}
+                        />
+                        <Text
+                          style={[
+                            styles.actionButtonText,
+                            { color: isActive(item) ? colors.error : colors.primary },
+                          ]}
+                          numberOfLines={1}
+                        >
+                          {isActive(item) ? 'Deactivate' : 'Activate'}
+                        </Text>
+                      </>
+                    )}
+                  </TouchableOpacity>
+                )}
+                <TouchableOpacity
+                  style={[styles.actionButton, styles.removeActionButton, { borderColor: colors.error }]}
+                  onPress={() => removeMember(item)}
+                  disabled={updatingId === item.userId}
+                >
+                  <Text style={[styles.actionButtonText, { color: colors.error }]} numberOfLines={1}>
+                    Remove
+                  </Text>
+                </TouchableOpacity>
+              </View>
             )}
           </Card>
         )}
@@ -379,26 +392,25 @@ const styles = StyleSheet.create({
   badges: { flexDirection: 'row', gap: 6 },
   roleBadge: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 10 },
   roleBadgeText: { color: '#fff', fontSize: 10, fontWeight: '700' },
-  toggleButton: {
+  actionsRow: {
     flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1,
-    borderRadius: 10,
-    paddingVertical: 8,
+    gap: 8,
     marginTop: 8,
-    gap: 6,
   },
-  toggleText: { fontSize: 13, fontWeight: '600' },
-  removeButton: {
+  actionButton: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
     borderRadius: 10,
-    paddingVertical: 8,
-    marginTop: 6,
+    paddingVertical: 7,
+    gap: 5,
   },
+  removeActionButton: {
+    marginTop: 0,
+  },
+  actionButtonText: { fontSize: 12, fontWeight: '600' },
   emptyCard: { padding: 32, alignItems: 'center' },
   emptyText: { fontSize: 16, fontWeight: '600', marginTop: 12 },
 });
