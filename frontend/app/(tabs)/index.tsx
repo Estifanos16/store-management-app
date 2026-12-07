@@ -145,6 +145,16 @@ export default function DashboardScreen() {
             icon={{ ios: 'cube', android: 'inventory', web: 'inventory' }}
             style={styles.actionButton}
           />
+
+          {isOwner && (
+            <Button
+              title="Team"
+              onPress={() => router.push('/team')}
+              variant="outline"
+              icon={{ ios: 'person.2', android: 'group', web: 'group' }}
+              style={styles.actionButton}
+            />
+          )}
         </View>
 
         {/* Recent Activity */}
