@@ -19,6 +19,36 @@ import { useAuth } from '@/src/contexts/AuthContext';
 import { teamApi, TeamMember } from '@/src/services/api/teamApi';
 import { Button, Card } from '@/src/components/common';
 
+function DetailRow({
+  label,
+  value,
+  colors,
+  valueColor,
+}: {
+  label: string;
+  value: string;
+  colors: (typeof Colors)[keyof typeof Colors];
+  valueColor?: string;
+}) {
+  return (
+    <View style={detailStyles.row}>
+      <Text style={[detailStyles.label, { color: colors.textSecondary }]}>{label}</Text>
+      <Text style={[detailStyles.value, { color: valueColor ?? colors.text }]}>{value}</Text>
+    </View>
+  );
+}
+
+const detailStyles = StyleSheet.create({
+  row: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingVertical: 4,
+  },
+  label: { fontSize: 13 },
+  value: { fontSize: 13, fontWeight: '600', flexShrink: 1, textAlign: 'right', marginLeft: 12 },
+});
+
 export default function TeamScreen() {
   const router = useRouter();
   const colorScheme = useColorScheme();
@@ -31,6 +61,7 @@ export default function TeamScreen() {
   const [error, setError] = useState<string | null>(null);
   const [updatingId, setUpdatingId] = useState<string | null>(null);
   const [search, setSearch] = useState('');
+  const [expandedId, setExpandedId] = useState<string | null>(null);
 
   const loadTeam = useCallback(async () => {
     if (!currentShop) {
@@ -62,7 +93,7 @@ export default function TeamScreen() {
     const next = !(member.membershipActive && member.userActive);
     Alert.alert(
       next ? 'Activate Seller' : 'Deactivate Seller',
-      `${next ? 'Activate' : 'Deactivate'} ${member.name}? ${next ? '' : 'They will no longer be able to log in or use the app.'}`,
+      `${next ? 'Activate' : 'Deactivate'} ${member.name}? ${next ? '' : 'They will lose access to this shop only — their account and other shops are unaffected.'}`,
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -200,7 +231,11 @@ export default function TeamScreen() {
         }
         renderItem={({ item }) => (
           <Card style={styles.memberCard}>
-            <View style={styles.memberHeader}>
+            <TouchableOpacity
+              style={styles.memberHeader}
+              onPress={() => setExpandedId(expandedId === item.userId ? null : item.userId)}
+              activeOpacity={0.7}
+            >
               <View style={[styles.avatar, { backgroundColor: colors.primary }]}>
                 <Text style={styles.avatarText}>{item.name.charAt(0).toUpperCase()}</Text>
               </View>
@@ -208,25 +243,53 @@ export default function TeamScreen() {
                 <Text style={[styles.memberName, { color: colors.text }]}>{item.name}</Text>
                 <Text style={[styles.memberEmail, { color: colors.textSecondary }]}>{item.email}</Text>
                 <Text style={[styles.memberMeta, { color: colors.textSecondary }]} numberOfLines={1}>
-                  {item.role} • Added {item.createdAt ? new Date(item.createdAt).toLocaleDateString() : '—'} • by {addedByLabel(item)}
+                  {item.phone ? `${item.phone} • ` : ''}{item.role} • Added {item.createdAt ? new Date(item.createdAt).toLocaleDateString() : '—'} • by {addedByLabel(item)}
                 </Text>
               </View>
               <View style={styles.badges}>
                 <View style={[styles.roleBadge, { backgroundColor: item.role === 'OWNER' ? colors.primary : colors.warning }]}>
                   <Text style={styles.roleBadgeText}>{item.role}</Text>
                 </View>
-                {!isActive(item) && (
-                  <View style={[styles.roleBadge, { backgroundColor: colors.error }]}>
-                    <Text style={styles.roleBadgeText}>INACTIVE</Text>
+                {!item.membershipActive ? (
+                  <View style={[styles.roleBadge, { backgroundColor: colors.neutralBg ?? colors.border }]}>
+                    <Text style={[styles.roleBadgeText, { color: colors.neutralText ?? colors.textSecondary }]}>MEMBERSHIP OFF</Text>
                   </View>
-                )}
+                ) : !item.userActive ? (
+                  <View style={[styles.roleBadge, { backgroundColor: colors.error }]}>
+                    <Text style={styles.roleBadgeText}>ACCOUNT OFF</Text>
+                  </View>
+                ) : null}
                 {item.mustChangePassword && isActive(item) && (
                   <View style={[styles.roleBadge, { backgroundColor: colors.warning }]}>
                     <Text style={styles.roleBadgeText}>PWD PENDING</Text>
                   </View>
                 )}
               </View>
-            </View>
+            </TouchableOpacity>
+            {expandedId === item.userId && (
+              <View style={[styles.detailBox, { borderTopColor: colors.border }]}>
+                <DetailRow label="Phone" value={item.phone || '—'} colors={colors} />
+                <DetailRow label="Role" value={item.role} colors={colors} />
+                <DetailRow
+                  label="Account"
+                  value={item.userActive ? 'Active' : 'Deactivated'}
+                  valueColor={item.userActive ? colors.successText : colors.error}
+                  colors={colors}
+                />
+                <DetailRow
+                  label="Membership"
+                  value={item.membershipActive ? 'Active' : 'Deactivated'}
+                  valueColor={item.membershipActive ? colors.successText : colors.error}
+                  colors={colors}
+                />
+                <DetailRow
+                  label="Added"
+                  value={item.createdAt ? new Date(item.createdAt).toLocaleString() : '—'}
+                  colors={colors}
+                />
+                <DetailRow label="Added by" value={addedByLabel(item)} colors={colors} />
+              </View>
+            )}
             {item.role === 'SELLER' && item.userId !== user?.id && (
               <TouchableOpacity
                 style={[styles.toggleButton, { borderColor: isActive(item) ? colors.error : colors.primary }]}
@@ -286,6 +349,11 @@ const styles = StyleSheet.create({
   errorCard: { padding: 12, marginBottom: 12 },
   addButton: { marginBottom: 8 },
   memberCard: { padding: 10, marginBottom: 6 },
+  detailBox: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    marginTop: 8,
+    paddingTop: 4,
+  },
   memberHeader: { flexDirection: 'row', alignItems: 'center' },
   avatar: {
     width: 34,
