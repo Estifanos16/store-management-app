@@ -141,7 +141,7 @@ export default function ModalScreen() {
               />
               <Text style={[styles.settingText, { color: colors.text }]}>Switch Shop</Text>
               <Text style={[styles.settingValue, { color: colors.textSecondary }]}>
-                {shops.filter((s) => s.status !== 'SUSPENDED').length} active
+                {shops.filter((s) => s.status !== 'SUSPENDED' && s.membershipActive !== false).length} active
               </Text>
               <SymbolView
                 name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }}

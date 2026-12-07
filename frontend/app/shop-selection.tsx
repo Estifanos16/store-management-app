@@ -51,9 +51,9 @@ export default function ShopSelectionScreen() {
   }, [isSuperAdmin]);
 
   const handleSelectShop = async (shop: any) => {
-    // Defensive: the card is disabled for suspended shops, but never rely on
+    // Defensive: the card is disabled for blocked shops, but never rely on
     // the UI alone — the backend also rejects entry.
-    if (shop.status === 'SUSPENDED') return;
+    if (shop.status === 'SUSPENDED' || shop.membershipActive === false) return;
     setIsLoading(true);
     try {
       await setCurrentShop(shop);
@@ -100,6 +100,13 @@ export default function ShopSelectionScreen() {
         <Text style={[styles.sectionTitle, { color: colors.text }]}>
           {isSuperAdmin ? 'All Shops' : 'Select a Shop'}
         </Text>
+
+        {!isSuperAdmin && shops.length > 0 &&
+          shops.every((s) => s.status === 'SUSPENDED' || s.membershipActive === false) && (
+          <Text style={[styles.allBlockedText, { color: colors.textSecondary }]}>
+            None of your shops are currently available. Contact the shop owner or administrator.
+          </Text>
+        )}
 
         {isSuperAdmin ? (
           platformLoading ? (
@@ -186,16 +193,18 @@ export default function ShopSelectionScreen() {
         ) : (
           shops.map((shop) => {
             const isSuspended = shop.status === 'SUSPENDED';
+            const membershipBlocked = shop.membershipActive === false;
+            const isBlocked = isSuspended || membershipBlocked;
             return (
             <TouchableOpacity
               key={shop.id}
               style={[
                 styles.shopCard,
                 { backgroundColor: colors.card, borderColor: colors.border },
-                isSuspended && { opacity: 0.6 },
+                isBlocked && { opacity: 0.6 },
               ]}
               onPress={() => handleSelectShop(shop)}
-              disabled={isLoading || isSuspended}
+              disabled={isLoading || isBlocked}
             >
               <View style={styles.shopCardHeader}>
                 <SymbolView
@@ -208,6 +217,13 @@ export default function ShopSelectionScreen() {
                     <View style={[styles.shopRoleBadge, { backgroundColor: colors.error }]}>
                       <Text style={[styles.shopRoleText, { color: '#FFFFFF' }]}>
                         Suspended
+                      </Text>
+                    </View>
+                  )}
+                  {membershipBlocked && (
+                    <View style={[styles.shopRoleBadge, { backgroundColor: colors.neutralBg ?? colors.border }]}>
+                      <Text style={[styles.shopRoleText, { color: colors.neutralText ?? colors.textSecondary }]}>
+                        No Access
                       </Text>
                     </View>
                   )}
@@ -225,6 +241,11 @@ export default function ShopSelectionScreen() {
               {isSuspended && (
                 <Text style={[styles.suspendedText, { color: colors.error }]}>
                   This shop is suspended. Contact your administrator.
+                </Text>
+              )}
+              {membershipBlocked && (
+                <Text style={[styles.suspendedText, { color: colors.textSecondary }]}>
+                  Your membership in this shop was deactivated. Contact the shop owner.
                 </Text>
               )}
               {isLoading && (
@@ -285,6 +306,10 @@ const styles = StyleSheet.create({
     fontSize: 20,
     fontWeight: '700',
     marginBottom: 16,
+  },
+  allBlockedText: {
+    fontSize: 14,
+    marginBottom: 12,
   },
   emptyCard: {
     padding: 32,
