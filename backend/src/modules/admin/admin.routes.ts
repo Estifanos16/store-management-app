@@ -51,6 +51,29 @@ const usersQuery = paginationQuery.extend({
 
 const auditQuery = paginationQuery.extend({
   action: z.string().optional(),
+  q: z.string().optional(),
+});
+
+const shopsQuery = paginationQuery.extend({
+  status: z.enum(['ACTIVE', 'SUSPENDED', 'all']).default('all'),
+});
+
+const announcementSchema = z.object({
+  title: z.string().min(3).max(200),
+  body: z.string().min(1).max(5000),
+  severity: z.enum(['INFO', 'WARNING', 'CRITICAL']).default('INFO'),
+  published: z.boolean().default(false),
+});
+
+const announcementUpdateSchema = announcementSchema.partial();
+
+const reportsQuery = z.object({
+  from: z.string().datetime({ offset: true }).optional(),
+  to: z.string().datetime({ offset: true }).optional(),
+});
+
+const transactionsQuery = paginationQuery.extend({
+  status: z.enum(['COMPLETED', 'PENDING', 'FAILED', 'all']).default('all'),
 });
 
 const errorResponses = {
@@ -535,7 +558,8 @@ const adminRoutes: FastifyPluginAsync = async (fastify) => {
   }, async (request, reply) => {
     // Membership stats count only active memberships — deactivated members
     // are not part of the platform's active workforce.
-    const [shops, users, memberships, items, sales, revenue, expenses, returnRecords] = await Promise.all([
+    const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+    const [shops, users, memberships, items, sales, revenue, expenses, returnRecords, shopsByStatus, usersByStatus, newShops30d, newUsers30d] = await Promise.all([
       prisma.shop.count(),
       prisma.user.count(),
       prisma.userShopAccess.groupBy({ by: ['role'], where: { active: true }, _count: { _all: true } }),
@@ -547,6 +571,10 @@ const adminRoutes: FastifyPluginAsync = async (fastify) => {
         where: { status: 'RETURNED' },
         include: { sale: { include: { saleItems: true } } },
       }),
+      prisma.shop.groupBy({ by: ['status'], _count: { _all: true } }),
+      prisma.user.groupBy({ by: ['active', 'archivedAt'], _count: { _all: true } }),
+      prisma.shop.count({ where: { createdAt: { gte: thirtyDaysAgo } } }),
+      prisma.user.count({ where: { createdAt: { gte: thirtyDaysAgo } } }),
     ]);
 
     // Returns are netted via the recorded ReturnRecord.saleId -> Sale ->
@@ -575,6 +603,14 @@ const adminRoutes: FastifyPluginAsync = async (fastify) => {
       returnedRevenue: returnAdj.revenue,
       returnedProfit: returnAdj.profit,
       totalExpenses: expenses._sum.amount ?? 0,
+      shopsByStatus: Object.fromEntries(shopsByStatus.map((s: any) => [s.status, s._count._all])),
+      usersByStatus: {
+        active: usersByStatus.filter((u: any) => u.active && !u.archivedAt).reduce((sum: number, u: any) => sum + u._count._all, 0),
+        suspended: usersByStatus.filter((u: any) => !u.active && !u.archivedAt).reduce((sum: number, u: any) => sum + u._count._all, 0),
+        archived: usersByStatus.filter((u: any) => u.archivedAt !== null).reduce((sum: number, u: any) => sum + u._count._all, 0),
+      },
+      newShops30d,
+      newUsers30d,
     });
   });
 
@@ -589,13 +625,26 @@ const adminRoutes: FastifyPluginAsync = async (fastify) => {
           page: { type: 'integer', minimum: 1, default: 1 },
           pageSize: { type: 'integer', minimum: 1, maximum: 100, default: 20 },
           action: { type: 'string' },
+          q: { type: 'string' },
         },
       },
       response: { 200: { type: 'object', additionalProperties: true }, ...errorResponses },
     },
   }, async (request, reply) => {
     const query = auditQuery.parse(request.query);
-    const where = query.action ? { action: { contains: query.action } } : {};
+    const where: any = {};
+    const and: any[] = [];
+    if (query.action) and.push({ action: { contains: query.action } });
+    if (query.q) {
+      and.push({
+        OR: [
+          { actorEmail: { contains: query.q, mode: 'insensitive' } },
+          { action: { contains: query.q, mode: 'insensitive' } },
+          { resource: { contains: query.q, mode: 'insensitive' } },
+        ],
+      });
+    }
+    if (and.length > 0) where.AND = and;
 
     const [logs, total] = await Promise.all([
       prisma.auditLog.findMany({
@@ -996,6 +1045,458 @@ const adminRoutes: FastifyPluginAsync = async (fastify) => {
       }
       throw error;
     }
+  });
+
+  // Paginated platform shop directory with owner info, status filtering and
+  // search — powers the admin Shops screen.
+  fastify.get('/admin/shops', {
+    schema: {
+      tags: ['Admin'],
+      summary: 'List all shops (SUPERADMIN)',
+      description: 'Paginated, searchable directory of every shop with owner and activity counts. Requires SUPERADMIN.',
+      querystring: {
+        type: 'object',
+        properties: {
+          page: { type: 'integer', minimum: 1, default: 1 },
+          pageSize: { type: 'integer', minimum: 1, maximum: 100, default: 20 },
+          q: { type: 'string' },
+          status: { type: 'string', enum: ['ACTIVE', 'SUSPENDED', 'all'], default: 'all' },
+        },
+      },
+      response: { 200: { type: 'object', additionalProperties: true }, ...errorResponses },
+    },
+  }, async (request, reply) => {
+    const query = shopsQuery.parse(request.query);
+    const where: any = {};
+    if (query.status !== 'all') where.status = query.status;
+    if (query.q) {
+      where.OR = [
+        { name: { contains: query.q, mode: 'insensitive' } },
+        { address: { contains: query.q, mode: 'insensitive' } },
+        { phone: { contains: query.q, mode: 'insensitive' } },
+      ];
+    }
+
+    const [shops, total] = await Promise.all([
+      prisma.shop.findMany({
+        where,
+        include: {
+          _count: { select: { memberships: true, products: true, items: true, sales: true } },
+          memberships: {
+            where: { role: 'OWNER', active: true },
+            take: 1,
+            include: { user: { select: { id: true, name: true, email: true, active: true } } },
+          },
+        },
+        orderBy: { createdAt: 'desc' },
+        skip: (query.page - 1) * query.pageSize,
+        take: query.pageSize,
+      }),
+      prisma.shop.count({ where }),
+    ]);
+
+    reply.send({
+      shops: shops.map((shop: any) => ({
+        ...serializeShop(shop, {
+          memberCount: shop._count.memberships,
+          productCount: shop._count.products,
+          itemCount: shop._count.items,
+          saleCount: shop._count.sales,
+        }),
+        owner: shop.memberships[0]?.user
+          ? {
+              id: shop.memberships[0].user.id,
+              name: shop.memberships[0].user.name,
+              email: shop.memberships[0].user.email,
+              active: shop.memberships[0].user.active,
+            }
+          : null,
+      })),
+      total,
+      page: query.page,
+      pageSize: query.pageSize,
+    });
+  });
+
+  // Platform-level reporting: daily growth and revenue buckets over a date
+  // range, plus top shops by revenue. All figures come from real Shop, User
+  // and Sale rows — there is no subscription/billing data in the schema.
+  fastify.get('/admin/reports', {
+    schema: {
+      tags: ['Admin'],
+      summary: 'Platform growth and revenue report (SUPERADMIN)',
+      description: 'Daily buckets for new shops, new users, sales and revenue between from/to (defaults to the last 30 days). Requires SUPERADMIN.',
+      querystring: {
+        type: 'object',
+        properties: {
+          from: { type: 'string' },
+          to: { type: 'string' },
+        },
+      },
+      response: { 200: { type: 'object', additionalProperties: true }, ...errorResponses },
+    },
+  }, async (request, reply) => {
+    const query = reportsQuery.parse(request.query);
+    const to = query.to ? new Date(query.to) : new Date();
+    const from = query.from ? new Date(query.from) : new Date(to.getTime() - 30 * 24 * 60 * 60 * 1000);
+    if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime()) || from >= to) {
+      reply.code(400).send({ error: 'Bad Request', message: 'Provide a valid from/to date range.' });
+      return;
+    }
+
+    const [newShops, newUsers, rangeSales, shopSales] = await Promise.all([
+      prisma.shop.findMany({ where: { createdAt: { gte: from, lt: to } }, select: { createdAt: true } }),
+      prisma.user.findMany({ where: { createdAt: { gte: from, lt: to } }, select: { createdAt: true } }),
+      prisma.sale.findMany({
+        where: { status: 'COMPLETED', createdAt: { gte: from, lt: to } },
+        select: { createdAt: true, totalAmount: true, profit: true },
+      }),
+      prisma.sale.groupBy({
+        by: ['shopId'],
+        where: { status: 'COMPLETED', createdAt: { gte: from, lt: to } },
+        _sum: { totalAmount: true },
+        _count: { _all: true },
+        orderBy: { _sum: { totalAmount: 'desc' } },
+        take: 5,
+      }),
+    ]);
+
+    const dayKey = (d: Date) => d.toISOString().slice(0, 10);
+    const buckets = new Map<string, { date: string; newShops: number; newUsers: number; sales: number; revenue: number; profit: number }>();
+    // Iterate UTC calendar days so every timestamp in [from, to) lands in a bucket.
+    const startDay = new Date(`${dayKey(from)}T00:00:00.000Z`).getTime();
+    const endDay = new Date(`${dayKey(to)}T00:00:00.000Z`).getTime();
+    for (let t = startDay; t <= endDay; t += 24 * 60 * 60 * 1000) {
+      const key = dayKey(new Date(t));
+      buckets.set(key, { date: key, newShops: 0, newUsers: 0, sales: 0, revenue: 0, profit: 0 });
+    }
+    const bucket = (d: Date) => {
+      const b = buckets.get(dayKey(d));
+      return b;
+    };
+
+    for (const s of newShops) { const b = bucket(s.createdAt); if (b) b.newShops += 1; }
+    for (const u of newUsers) { const b = bucket(u.createdAt); if (b) b.newUsers += 1; }
+    for (const sale of rangeSales) {
+      const b = bucket(sale.createdAt);
+      if (!b) continue;
+      b.sales += 1;
+      b.revenue += Number(sale.totalAmount ?? 0);
+      b.profit += Number(sale.profit ?? 0);
+    }
+
+    const topShopIds = shopSales.map((s: any) => s.shopId);
+    const topShops = topShopIds.length
+      ? await prisma.shop.findMany({ where: { id: { in: topShopIds } }, select: { id: true, name: true } })
+      : [];
+    const shopNameById = new Map(topShops.map((s: any) => [s.id, s.name]));
+
+    const daily = [...buckets.values()];
+    reply.send({
+      from: from.toISOString(),
+      to: to.toISOString(),
+      daily,
+      totals: daily.reduce(
+        (acc, d) => ({
+          newShops: acc.newShops + d.newShops,
+          newUsers: acc.newUsers + d.newUsers,
+          sales: acc.sales + d.sales,
+          revenue: acc.revenue + d.revenue,
+          profit: acc.profit + d.profit,
+        }),
+        { newShops: 0, newUsers: 0, sales: 0, revenue: 0, profit: 0 },
+      ),
+      topShops: shopSales.map((s: any) => ({
+        shopId: s.shopId,
+        name: shopNameById.get(s.shopId) ?? 'Unknown shop',
+        revenue: Number(s._sum.totalAmount ?? 0),
+        sales: s._count._all,
+      })),
+    });
+  });
+
+  // Completed shop sales across the platform — the only real transaction
+  // records that exist (there is no platform billing/payment integration).
+  fastify.get('/admin/transactions', {
+    schema: {
+      tags: ['Admin'],
+      summary: 'Platform sales transactions (SUPERADMIN)',
+      description: 'Paginated list of completed shop sales with shop, seller, amount, payment method and status. Requires SUPERADMIN.',
+      querystring: {
+        type: 'object',
+        properties: {
+          page: { type: 'integer', minimum: 1, default: 1 },
+          pageSize: { type: 'integer', minimum: 1, maximum: 100, default: 20 },
+          q: { type: 'string' },
+          status: { type: 'string', enum: ['COMPLETED', 'PENDING', 'FAILED', 'all'], default: 'all' },
+        },
+      },
+      response: { 200: { type: 'object', additionalProperties: true }, ...errorResponses },
+    },
+  }, async (request, reply) => {
+    const query = transactionsQuery.parse(request.query);
+    const where: any = {};
+    if (query.status !== 'all') where.status = query.status;
+    if (query.q) {
+      where.OR = [
+        { saleNumber: { contains: query.q, mode: 'insensitive' } },
+        { shop: { name: { contains: query.q, mode: 'insensitive' } } },
+        { seller: { name: { contains: query.q, mode: 'insensitive' } } },
+        { seller: { email: { contains: query.q, mode: 'insensitive' } } },
+      ];
+    }
+
+    const [sales, total] = await Promise.all([
+      prisma.sale.findMany({
+        where,
+        include: {
+          shop: { select: { id: true, name: true, status: true } },
+          seller: { select: { id: true, name: true, email: true } },
+        },
+        orderBy: { createdAt: 'desc' },
+        skip: (query.page - 1) * query.pageSize,
+        take: query.pageSize,
+      }),
+      prisma.sale.count({ where }),
+    ]);
+
+    reply.send({
+      transactions: sales.map((sale: any) => ({
+        id: sale.id,
+        saleNumber: sale.saleNumber,
+        status: sale.status,
+        paymentMethod: sale.paymentMethod,
+        totalAmount: sale.totalAmount,
+        profit: sale.profit,
+        createdAt: sale.createdAt,
+        shop: sale.shop,
+        seller: sale.seller,
+      })),
+      total,
+      page: query.page,
+      pageSize: query.pageSize,
+    });
+  });
+
+  // Unified admin feed: published announcements plus recent sensitive audit
+  // events. Everything returned is real persisted data.
+  fastify.get('/admin/notifications', {
+    schema: {
+      tags: ['Admin'],
+      summary: 'Admin notification feed (SUPERADMIN)',
+      description: 'Recent published announcements and sensitive platform audit events. Requires SUPERADMIN.',
+      response: { 200: { type: 'object', additionalProperties: true }, ...errorResponses },
+    },
+  }, async (request, reply) => {
+    const [announcements, auditEvents] = await Promise.all([
+      prisma.announcement.findMany({
+        where: { published: true },
+        orderBy: { createdAt: 'desc' },
+        take: 10,
+      }),
+      prisma.auditLog.findMany({
+        where: {
+          OR: [
+            { action: { startsWith: 'shop.status' } },
+            { action: { startsWith: 'user.status' } },
+            { action: { startsWith: 'user.archive' } },
+            { action: { startsWith: 'user.restore' } },
+            { action: { startsWith: 'announcement' } },
+          ],
+        },
+        orderBy: { createdAt: 'desc' },
+        take: 20,
+      }),
+    ]);
+
+    const notifications = [
+      ...announcements.map((a: any) => ({
+        id: `announcement:${a.id}`,
+        kind: 'announcement' as const,
+        severity: a.severity,
+        title: a.title,
+        body: a.body,
+        createdAt: a.createdAt,
+      })),
+      ...auditEvents.map((log: any) => ({
+        id: `audit:${log.id}`,
+        kind: 'audit' as const,
+        severity: 'INFO',
+        title: log.action,
+        body: [log.actorEmail, log.resource].filter(Boolean).join(' • ') || null,
+        createdAt: log.createdAt,
+      })),
+    ]
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+      .slice(0, 30);
+
+    reply.send({ notifications });
+  });
+
+  const serializeAnnouncement = (a: any) => ({
+    id: a.id,
+    title: a.title,
+    body: a.body,
+    severity: a.severity,
+    published: a.published,
+    createdAt: a.createdAt,
+    updatedAt: a.updatedAt,
+    createdBy: a.createdBy
+      ? { id: a.createdBy.id, name: a.createdBy.name, email: a.createdBy.email }
+      : null,
+  });
+
+  const announcementInclude = {
+    createdBy: { select: { id: true, name: true, email: true } },
+  } as const;
+
+  fastify.get('/admin/announcements', {
+    schema: {
+      tags: ['Admin'],
+      summary: 'List announcements (SUPERADMIN)',
+      description: 'All platform announcements, published and draft. Requires SUPERADMIN.',
+      response: { 200: { type: 'object', additionalProperties: true }, ...errorResponses },
+    },
+  }, async (_request, reply) => {
+    const announcements = await prisma.announcement.findMany({
+      include: announcementInclude,
+      orderBy: { createdAt: 'desc' },
+      take: 100,
+    });
+    reply.send({ announcements: announcements.map(serializeAnnouncement) });
+  });
+
+  fastify.post('/admin/announcements', {
+    schema: {
+      tags: ['Admin'],
+      summary: 'Create an announcement (SUPERADMIN)',
+      description: 'Creates a platform announcement. Published announcements appear in the admin notification feed. Requires SUPERADMIN.',
+      body: {
+        type: 'object',
+        required: ['title', 'body'],
+        properties: {
+          title: { type: 'string', minLength: 3, maxLength: 200 },
+          body: { type: 'string', minLength: 1, maxLength: 5000 },
+          severity: { type: 'string', enum: ['INFO', 'WARNING', 'CRITICAL'] },
+          published: { type: 'boolean' },
+        },
+      },
+      response: { 201: { type: 'object', additionalProperties: true }, ...errorResponses },
+    },
+  }, async (request, reply) => {
+    const body = announcementSchema.parse(request.body);
+    const actor = (request as any).user;
+
+    const announcement = await prisma.$transaction(async (tx) => {
+      const created = await tx.announcement.create({
+        data: { ...body, createdByUserId: actor?.id ?? null },
+      });
+      await tx.auditLog.create({
+        data: {
+          actorUserId: actor?.id ?? null,
+          actorEmail: actor?.email ?? null,
+          action: body.published ? 'announcement.publish' : 'announcement.create',
+          resource: `announcement:${created.id}`,
+          metadata: { title: created.title, severity: created.severity } as any,
+        },
+      });
+      return created;
+    });
+
+    const full = await prisma.announcement.findUnique({ where: { id: announcement.id }, include: announcementInclude });
+    reply.code(201).send({ announcement: serializeAnnouncement(full) });
+  });
+
+  fastify.patch('/admin/announcements/:announcementId', {
+    schema: {
+      tags: ['Admin'],
+      summary: 'Update an announcement (SUPERADMIN)',
+      description: 'Updates title, body, severity or published state. Requires SUPERADMIN.',
+      params: { type: 'object', required: ['announcementId'], properties: { announcementId: { type: 'string' } } },
+      body: {
+        type: 'object',
+        properties: {
+          title: { type: 'string', minLength: 3, maxLength: 200 },
+          body: { type: 'string', minLength: 1, maxLength: 5000 },
+          severity: { type: 'string', enum: ['INFO', 'WARNING', 'CRITICAL'] },
+          published: { type: 'boolean' },
+        },
+      },
+      response: { 200: { type: 'object', additionalProperties: true }, ...errorResponses },
+    },
+  }, async (request, reply) => {
+    const { announcementId } = request.params as { announcementId: string };
+    const body = announcementUpdateSchema.parse(request.body);
+    const actor = (request as any).user;
+
+    const existing = await prisma.announcement.findUnique({ where: { id: announcementId } });
+    if (!existing) {
+      reply.code(404).send({ error: 'Not Found', message: 'Announcement not found.' });
+      return;
+    }
+
+    const announcement = await prisma.$transaction(async (tx) => {
+      const updated = await tx.announcement.update({ where: { id: announcementId }, data: body });
+      if (body.published !== undefined && body.published !== existing.published) {
+        await tx.auditLog.create({
+          data: {
+            actorUserId: actor?.id ?? null,
+            actorEmail: actor?.email ?? null,
+            action: body.published ? 'announcement.publish' : 'announcement.unpublish',
+            resource: `announcement:${announcementId}`,
+            metadata: { title: updated.title } as any,
+          },
+        });
+      } else {
+        await tx.auditLog.create({
+          data: {
+            actorUserId: actor?.id ?? null,
+            actorEmail: actor?.email ?? null,
+            action: 'announcement.update',
+            resource: `announcement:${announcementId}`,
+            metadata: { title: updated.title } as any,
+          },
+        });
+      }
+      return updated;
+    });
+
+    const full = await prisma.announcement.findUnique({ where: { id: announcement.id }, include: announcementInclude });
+    reply.send({ announcement: serializeAnnouncement(full) });
+  });
+
+  fastify.delete('/admin/announcements/:announcementId', {
+    schema: {
+      tags: ['Admin'],
+      summary: 'Delete an announcement (SUPERADMIN)',
+      description: 'Permanently deletes an announcement. Requires SUPERADMIN.',
+      params: { type: 'object', required: ['announcementId'], properties: { announcementId: { type: 'string' } } },
+      response: { 200: { type: 'object', additionalProperties: true }, ...errorResponses },
+    },
+  }, async (request, reply) => {
+    const { announcementId } = request.params as { announcementId: string };
+    const actor = (request as any).user;
+
+    const existing = await prisma.announcement.findUnique({ where: { id: announcementId } });
+    if (!existing) {
+      reply.code(404).send({ error: 'Not Found', message: 'Announcement not found.' });
+      return;
+    }
+
+    await prisma.$transaction(async (tx) => {
+      await tx.announcement.delete({ where: { id: announcementId } });
+      await tx.auditLog.create({
+        data: {
+          actorUserId: actor?.id ?? null,
+          actorEmail: actor?.email ?? null,
+          action: 'announcement.delete',
+          resource: `announcement:${announcementId}`,
+          metadata: { title: existing.title } as any,
+        },
+      });
+    });
+
+    reply.send({ deleted: true });
   });
 };
 

@@ -18,6 +18,7 @@ const state = vi.hoisted(() => ({
   memberDeletes: [] as any[],
   memberCreateShouldFail: false,
   userFindManyArgs: null as any,
+  announcements: [] as any[],
 }));
 
 // In-memory membership store for the SUPERADMIN member-management endpoints.
@@ -80,6 +81,7 @@ const superadminUser = {
   platformRole: 'SUPERADMIN',
   archivedAt: null as Date | null,
   passwordHash: '',
+  createdAt: new Date(),
   memberships: [],
 };
 
@@ -98,6 +100,7 @@ const ownerUser = {
   platformRole: null,
   archivedAt: null as Date | null,
   passwordHash: '',
+  createdAt: new Date(),
   memberships: [
     { shopId: 'shop-a', role: 'OWNER', active: true, shop: { ...shopA } },
   ],
@@ -115,6 +118,7 @@ const sellerUser = {
   platformRole: null,
   archivedAt: null as Date | null,
   passwordHash: '',
+  createdAt: new Date(),
   memberships: [
     { shopId: 'shop-a', role: 'SELLER', active: true, shop: { ...shopA } },
   ],
@@ -133,6 +137,7 @@ const admin2User = {
   mustChangePassword: false,
   platformRole: 'SUPERADMIN',
   passwordHash: '',
+  createdAt: new Date(),
   memberships: [],
 };
 
@@ -238,6 +243,23 @@ const tx = {
       return { id: 'audit-1', ...data };
     }),
   },
+  announcement: {
+    create: vi.fn(async ({ data }: any) => {
+      const created = { id: `ann-tx-${state.announcements.length + 1}`, ...data, createdAt: new Date(), updatedAt: new Date(), createdBy: null };
+      state.announcements.push(created);
+      return created;
+    }),
+    update: vi.fn(async ({ where, data }: any) => {
+      const a = state.announcements.find((x: any) => x.id === where.id);
+      if (a) Object.assign(a, data, { updatedAt: new Date() });
+      return a ?? null;
+    }),
+    delete: vi.fn(async ({ where }: any) => {
+      const idx = state.announcements.findIndex((x: any) => x.id === where.id);
+      if (idx >= 0) state.announcements.splice(idx, 1);
+      return {};
+    }),
+  },
 };
 
 vi.mock('../src/lib/prisma.js', () => ({
@@ -261,6 +283,9 @@ vi.mock('../src/lib/prisma.js', () => ({
         ];
       }),
       count: vi.fn(async () => 3),
+      groupBy: vi.fn(async () => [
+        { active: true, archivedAt: null, _count: { _all: 3 } },
+      ]),
       create: vi.fn(async ({ data }: any) => {
         state.registerCreates.push(data);
         return { id: 'user-new', ...data };
@@ -329,8 +354,16 @@ vi.mock('../src/lib/prisma.js', () => ({
     },
     shop: {
       findMany: vi.fn(async () => [
-        { ...shopA, _count: { memberships: 2 } },
-        { ...shopB, _count: { memberships: 1 } },
+        {
+          ...shopA,
+          _count: { memberships: 2, products: 3, items: 10, sales: 4 },
+          memberships: [{ user: { id: 'user-owner', name: 'Shop Owner', email: 'owner@shop.com', active: true } }],
+        },
+        {
+          ...shopB,
+          _count: { memberships: 1, products: 0, items: 0, sales: 0 },
+          memberships: [],
+        },
       ]),
       findUnique: vi.fn(async ({ where }: any) => {
         if (where?.id === 'shop-a') return { ...shopA, _count: { memberships: 2, products: 3, items: 10, sales: 4 } };
@@ -339,6 +372,10 @@ vi.mock('../src/lib/prisma.js', () => ({
       }),
       update: vi.fn(async ({ where, data }: any) => ({ ...(where.id === 'shop-a' ? shopA : shopB), ...data })),
       count: vi.fn(async () => 2),
+      groupBy: vi.fn(async () => [
+        { status: 'ACTIVE', _count: { _all: 1 } },
+        { status: 'SUSPENDED', _count: { _all: 1 } },
+      ]),
     },
     item: {
       count: vi.fn(async () => 7),
@@ -354,12 +391,40 @@ vi.mock('../src/lib/prisma.js', () => ({
         state.saleAggregateArgs = args;
         return { _sum: { totalAmount: 5000, profit: 1200 } };
       }),
+      groupBy: vi.fn(async () => [
+        { shopId: 'shop-a', _sum: { totalAmount: 5000 }, _count: { _all: 4 } },
+      ]),
     },
     returnRecord: {
       findMany: vi.fn(async () => state.returnRecords),
     },
     expense: {
       aggregate: vi.fn(async () => ({ _sum: { amount: 300 } })),
+    },
+    announcement: {
+      findMany: vi.fn(async () => state.announcements),
+      findUnique: vi.fn(async ({ where }: any) => state.announcements.find((a: any) => a.id === where?.id) ?? null),
+      create: vi.fn(async ({ data }: any) => {
+        const created = {
+          id: `ann-${state.announcements.length + 1}`,
+          ...data,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+          createdBy: null,
+        };
+        state.announcements.push(created);
+        return created;
+      }),
+      update: vi.fn(async ({ where, data }: any) => {
+        const a = state.announcements.find((x: any) => x.id === where.id);
+        if (a) Object.assign(a, data, { updatedAt: new Date() });
+        return a ?? null;
+      }),
+      delete: vi.fn(async ({ where }: any) => {
+        const idx = state.announcements.findIndex((x: any) => x.id === where.id);
+        if (idx >= 0) state.announcements.splice(idx, 1);
+        return {};
+      }),
     },
     auditLog: {
       create: vi.fn(async ({ data }: any) => {
@@ -1327,5 +1392,148 @@ describe('SUPERADMIN platform access', () => {
       headers: headers(sellerToken),
     });
     expect(restored.statusCode).toBe(200);
+  });
+});
+
+describe('SUPERADMIN platform directory, reports and announcements', () => {
+  beforeAll(async () => {
+    app = await buildServer();
+    adminToken = app.jwt.sign({ sub: 'user-admin' });
+    ownerToken = app.jwt.sign({ sub: 'user-owner' });
+    sellerToken = app.jwt.sign({ sub: 'user-seller' });
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  it('lists shops with owner info via GET /api/admin/shops', async () => {
+    const response = await app.inject({ method: 'GET', url: '/api/admin/shops', headers: headers(adminToken) });
+    expect(response.statusCode).toBe(200);
+    const body = response.json();
+    expect(body.total).toBeGreaterThanOrEqual(2);
+    const shopAResult = body.shops.find((s: any) => s.id === 'shop-a');
+    expect(shopAResult.owner?.email).toBe('owner@shop.com');
+    expect(shopAResult.memberCount).toBe(2);
+  });
+
+  it('rejects non-SUPERADMIN access to /api/admin/shops', async () => {
+    const response = await app.inject({ method: 'GET', url: '/api/admin/shops', headers: headers(ownerToken) });
+    expect(response.statusCode).toBe(403);
+  });
+
+  it('returns platform report buckets via GET /api/admin/reports', async () => {
+    state.reportSales = [
+      { createdAt: new Date(), totalAmount: 1000, profit: 400 },
+      { createdAt: new Date(), totalAmount: 500, profit: 200 },
+    ];
+    const response = await app.inject({
+      method: 'GET',
+      url: '/api/admin/reports',
+      headers: headers(adminToken),
+    });
+    expect(response.statusCode).toBe(200);
+    const body = response.json();
+    expect(body.daily.length).toBeGreaterThan(0);
+    expect(body.totals.sales).toBe(2);
+    expect(body.totals.revenue).toBe(1500);
+    expect(body.topShops[0].shopId).toBe('shop-a');
+    state.reportSales = [];
+  });
+
+  it('rejects invalid report ranges', async () => {
+    const response = await app.inject({
+      method: 'GET',
+      url: '/api/admin/reports?from=not-a-date',
+      headers: headers(adminToken),
+    });
+    expect(response.statusCode).toBe(400);
+  });
+
+  it('lists platform transactions via GET /api/admin/transactions', async () => {
+    state.reportSales = [
+      {
+        id: 'sale-1',
+        saleNumber: 'SAL-1',
+        status: 'COMPLETED',
+        paymentMethod: 'CASH',
+        totalAmount: 1000,
+        profit: 400,
+        createdAt: new Date(),
+        shop: { id: 'shop-a', name: 'Shop A', status: 'ACTIVE' },
+        seller: { id: 'user-seller', name: 'Shop Seller', email: 'seller@shop.com' },
+      },
+    ];
+    const response = await app.inject({ method: 'GET', url: '/api/admin/transactions', headers: headers(adminToken) });
+    expect(response.statusCode).toBe(200);
+    const body = response.json();
+    expect(body.transactions).toHaveLength(1);
+    expect(body.transactions[0].shop.name).toBe('Shop A');
+    expect(body.transactions[0].saleNumber).toBe('SAL-1');
+    state.reportSales = [];
+  });
+
+  it('creates, lists, updates and deletes announcements', async () => {
+    state.announcements = [];
+
+    const created = await app.inject({
+      method: 'POST',
+      url: '/api/admin/announcements',
+      headers: headers(adminToken),
+      payload: { title: 'Scheduled maintenance', body: 'Down on Sunday 02:00.', severity: 'WARNING', published: true },
+    });
+    expect(created.statusCode).toBe(201);
+    const announcement = created.json().announcement;
+    expect(announcement.published).toBe(true);
+    expect(state.auditCreates.some((a: any) => a.action === 'announcement.publish')).toBe(true);
+
+    const list = await app.inject({ method: 'GET', url: '/api/admin/announcements', headers: headers(adminToken) });
+    expect(list.statusCode).toBe(200);
+    expect(list.json().announcements).toHaveLength(1);
+
+    const updated = await app.inject({
+      method: 'PATCH',
+      url: `/api/admin/announcements/${announcement.id}`,
+      headers: headers(adminToken),
+      payload: { published: false },
+    });
+    expect(updated.statusCode).toBe(200);
+    expect(updated.json().announcement.published).toBe(false);
+
+    const removed = await app.inject({
+      method: 'DELETE',
+      url: `/api/admin/announcements/${announcement.id}`,
+      headers: headers(adminToken),
+      payload: {},
+    });
+    expect(removed.statusCode).toBe(200);
+    expect(state.announcements).toHaveLength(0);
+  });
+
+  it('rejects announcement writes from non-SUPERADMIN', async () => {
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/admin/announcements',
+      headers: headers(sellerToken),
+      payload: { title: 'Nope', body: 'Nope' },
+    });
+    expect(response.statusCode).toBe(403);
+  });
+
+  it('includes published announcements in the notification feed', async () => {
+    state.announcements = [{
+      id: 'ann-feed',
+      title: 'Platform notice',
+      body: 'Hello',
+      severity: 'INFO',
+      published: true,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+      createdBy: null,
+    }];
+    const response = await app.inject({ method: 'GET', url: '/api/admin/notifications', headers: headers(adminToken) });
+    expect(response.statusCode).toBe(200);
+    expect(response.json().notifications.some((n: any) => n.title === 'Platform notice')).toBe(true);
+    state.announcements = [];
   });
 });
