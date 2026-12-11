@@ -77,12 +77,6 @@ export default function DashboardScreen() {
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
       <ScrollView style={styles.scrollView} contentContainerStyle={styles.scrollContent}>
-        {/* Header */}
-        <View style={styles.header}>
-          <Text style={[styles.greeting, { color: colors.textSecondary }]}>Welcome back</Text>
-          <Text style={[styles.headerTitle, { color: colors.text }]}>Dashboard</Text>
-        </View>
-
         {error && (
           <Card style={styles.errorCard}>
             <Text style={[styles.errorText, { color: colors.error }]}>
@@ -145,16 +139,6 @@ export default function DashboardScreen() {
             icon={{ ios: 'cube', android: 'inventory', web: 'inventory' }}
             style={styles.actionButton}
           />
-
-          {isOwner && (
-            <Button
-              title="Team"
-              onPress={() => router.push('/team')}
-              variant="outline"
-              icon={{ ios: 'person.2', android: 'group', web: 'group' }}
-              style={styles.actionButton}
-            />
-          )}
         </View>
 
         {/* Recent Activity */}
@@ -198,19 +182,6 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     padding: 20,
-  },
-  header: {
-    marginBottom: 24,
-  },
-  greeting: {
-    fontSize: 15,
-    fontWeight: '500',
-    marginBottom: 4,
-  },
-  headerTitle: {
-    fontSize: 28,
-    fontWeight: '700',
-    letterSpacing: -0.5,
   },
   errorCard: {
     padding: 12,
