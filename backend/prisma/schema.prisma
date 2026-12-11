@@ -94,6 +94,7 @@ model User {
   returns         ReturnRecord[]   @relation("ReturnCreatedBy")
   syncOps         SyncOperation[]  @relation("SyncCreatedBy")
   inventoryMoves  InventoryMovement[] @relation("MovementCreatedBy")
+  announcements   Announcement[]
 }
 
 model UserShopAccess {
@@ -321,6 +322,21 @@ model SyncOperation {
   createdBy User? @relation("SyncCreatedBy", fields: [createdByUserId], references: [id], onDelete: SetNull)
 
   @@index([shopId, status, createdAt])
+}
+
+model Announcement {
+  id              String   @id @default(cuid())
+  title           String
+  body            String
+  severity        String   @default("INFO") // INFO | WARNING | CRITICAL
+  published       Boolean  @default(false)
+  createdByUserId String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  createdBy User? @relation(fields: [createdByUserId], references: [id], onDelete: SetNull)
+
+  @@index([published, createdAt])
 }
 
 model AuditLog {
