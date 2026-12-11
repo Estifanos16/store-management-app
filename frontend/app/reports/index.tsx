@@ -71,14 +71,6 @@ export default function ReportsScreen() {
         contentContainerStyle={styles.scrollContent}
         refreshControl={<RefreshControl refreshing={isRefreshing} onRefresh={handleRefresh} />}
       >
-        {/* Header */}
-        <View style={styles.header}>
-          <Text style={[styles.title, { color: colors.text }]}>Reports</Text>
-          <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
-            Financial Analytics
-          </Text>
-        </View>
-
         {error && (
           <Card style={styles.errorCard}>
             <Text style={[styles.errorText, { color: colors.error }]}>
@@ -214,17 +206,6 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     padding: 20,
-  },
-  header: {
-    marginBottom: 24,
-  },
-  title: {
-    fontSize: 28,
-    fontWeight: '700',
-    marginBottom: 4,
-  },
-  subtitle: {
-    fontSize: 15,
   },
   errorCard: {
     padding: 12,

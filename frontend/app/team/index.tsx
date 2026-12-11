@@ -206,7 +206,7 @@ export default function TeamScreen() {
           <View>
             <Text style={[styles.title, { color: colors.text }]}>Members</Text>
             <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
-              {currentShop?.name ?? 'Shop'} — {members.length} member{members.length === 1 ? '' : 's'}
+              {members.length} member{members.length === 1 ? '' : 's'}
               {' '}• {sellerCount} seller{sellerCount === 1 ? '' : 's'} • {activeCount} active
             </Text>
             <TextInput
