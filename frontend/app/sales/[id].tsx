@@ -121,7 +121,7 @@ export default function SaleDetailScreen() {
         {/* Items Card */}
         <Card style={styles.card}>
           <Text style={[styles.cardTitle, { color: colors.text }]}>Items</Text>
-          {sale.items?.map((item: any, index: number) => (
+          {sale.saleItems?.map((item: any, index: number) => (
             <View key={index} style={styles.itemRow}>
               <View style={styles.itemInfo}>
                 <Text style={[styles.itemName, { color: colors.text }]}>
@@ -132,7 +132,7 @@ export default function SaleDetailScreen() {
                 </Text>
               </View>
               <Text style={[styles.itemPrice, { color: colors.text }]}>
-                {formatCurrency(item.unitPrice * item.quantity)}
+                {formatCurrency(item.totalAmount)}
               </Text>
             </View>
           ))}
