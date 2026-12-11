@@ -16,6 +16,74 @@ export interface AdminStats {
   returnedProfit: number;
   // Prisma Decimal aggregates serialize as strings over JSON.
   totalExpenses: number | string;
+  shopsByStatus?: Record<string, number>;
+  usersByStatus?: { active: number; suspended: number; archived: number };
+  newShops30d?: number;
+  newUsers30d?: number;
+}
+
+export interface AdminShopListItem {
+  id: string;
+  name: string;
+  address?: string | null;
+  phone?: string | null;
+  currency: string;
+  status: 'ACTIVE' | 'SUSPENDED';
+  createdAt: string;
+  memberCount: number;
+  productCount: number;
+  itemCount: number;
+  saleCount: number;
+  owner: { id: string; name: string; email: string; active: boolean } | null;
+}
+
+export interface AdminReportDay {
+  date: string;
+  newShops: number;
+  newUsers: number;
+  sales: number;
+  revenue: number;
+  profit: number;
+}
+
+export interface AdminReport {
+  from: string;
+  to: string;
+  daily: AdminReportDay[];
+  totals: { newShops: number; newUsers: number; sales: number; revenue: number; profit: number };
+  topShops: { shopId: string; name: string; revenue: number; sales: number }[];
+}
+
+export interface AdminTransaction {
+  id: string;
+  saleNumber: string;
+  status: 'COMPLETED' | 'PENDING' | 'FAILED';
+  paymentMethod: string;
+  totalAmount: number | string;
+  profit: number | string;
+  createdAt: string;
+  shop: { id: string; name: string; status: string };
+  seller: { id: string; name: string; email: string };
+}
+
+export interface AdminNotification {
+  id: string;
+  kind: 'announcement' | 'audit';
+  severity: string;
+  title: string;
+  body: string | null;
+  createdAt: string;
+}
+
+export interface AdminAnnouncement {
+  id: string;
+  title: string;
+  body: string;
+  severity: 'INFO' | 'WARNING' | 'CRITICAL';
+  published: boolean;
+  createdAt: string;
+  updatedAt: string;
+  createdBy: { id: string; name: string; email: string } | null;
 }
 
 export interface AdminShopDetail {
@@ -198,12 +266,14 @@ export const adminApi = {
     page?: number;
     pageSize?: number;
     action?: string;
+    q?: string;
   } = {}): Promise<{ logs: AdminAuditLog[]; total: number; page: number; pageSize: number }> {
     const response = await fetch(
       `${API_BASE_URL}/api/admin/audit-logs${buildQuery({
         page: params.page ?? 1,
         pageSize: params.pageSize ?? 20,
         action: params.action,
+        q: params.q,
       })}`,
       { headers: await getAuthHeaders() },
     );
@@ -266,5 +336,107 @@ export const adminApi = {
       body: '{}',
     });
     if (!response.ok) await parseError(response, 'Failed to remove member');
+  },
+
+  async getShops(params: {
+    page?: number;
+    pageSize?: number;
+    q?: string;
+    status?: 'ACTIVE' | 'SUSPENDED' | 'all';
+  } = {}): Promise<{ shops: AdminShopListItem[]; total: number; page: number; pageSize: number }> {
+    const response = await fetch(
+      `${API_BASE_URL}/api/admin/shops${buildQuery({
+        page: params.page ?? 1,
+        pageSize: params.pageSize ?? 20,
+        q: params.q,
+        status: params.status,
+      })}`,
+      { headers: await getAuthHeaders() },
+    );
+    if (!response.ok) await parseError(response, 'Failed to load shops');
+    return await response.json();
+  },
+
+  async getReport(params: { from?: string; to?: string } = {}): Promise<AdminReport> {
+    const response = await fetch(
+      `${API_BASE_URL}/api/admin/reports${buildQuery({ from: params.from, to: params.to })}`,
+      { headers: await getAuthHeaders() },
+    );
+    if (!response.ok) await parseError(response, 'Failed to load platform report');
+    return await response.json();
+  },
+
+  async getTransactions(params: {
+    page?: number;
+    pageSize?: number;
+    q?: string;
+    status?: 'COMPLETED' | 'PENDING' | 'FAILED' | 'all';
+  } = {}): Promise<{ transactions: AdminTransaction[]; total: number; page: number; pageSize: number }> {
+    const response = await fetch(
+      `${API_BASE_URL}/api/admin/transactions${buildQuery({
+        page: params.page ?? 1,
+        pageSize: params.pageSize ?? 20,
+        q: params.q,
+        status: params.status,
+      })}`,
+      { headers: await getAuthHeaders() },
+    );
+    if (!response.ok) await parseError(response, 'Failed to load transactions');
+    return await response.json();
+  },
+
+  async getNotifications(): Promise<{ notifications: AdminNotification[] }> {
+    const response = await fetch(`${API_BASE_URL}/api/admin/notifications`, {
+      headers: await getAuthHeaders(),
+    });
+    if (!response.ok) await parseError(response, 'Failed to load notifications');
+    return await response.json();
+  },
+
+  async getAnnouncements(): Promise<{ announcements: AdminAnnouncement[] }> {
+    const response = await fetch(`${API_BASE_URL}/api/admin/announcements`, {
+      headers: await getAuthHeaders(),
+    });
+    if (!response.ok) await parseError(response, 'Failed to load announcements');
+    return await response.json();
+  },
+
+  async createAnnouncement(payload: {
+    title: string;
+    body: string;
+    severity?: 'INFO' | 'WARNING' | 'CRITICAL';
+    published?: boolean;
+  }): Promise<AdminAnnouncement> {
+    const response = await fetch(`${API_BASE_URL}/api/admin/announcements`, {
+      method: 'POST',
+      headers: await getAuthHeaders(),
+      body: JSON.stringify(payload),
+    });
+    if (!response.ok) await parseError(response, 'Failed to create announcement');
+    const data = await response.json();
+    return data.announcement;
+  },
+
+  async updateAnnouncement(
+    id: string,
+    payload: Partial<{ title: string; body: string; severity: 'INFO' | 'WARNING' | 'CRITICAL'; published: boolean }>,
+  ): Promise<AdminAnnouncement> {
+    const response = await fetch(`${API_BASE_URL}/api/admin/announcements/${id}`, {
+      method: 'PATCH',
+      headers: await getAuthHeaders(),
+      body: JSON.stringify(payload),
+    });
+    if (!response.ok) await parseError(response, 'Failed to update announcement');
+    const data = await response.json();
+    return data.announcement;
+  },
+
+  async deleteAnnouncement(id: string): Promise<void> {
+    const response = await fetch(`${API_BASE_URL}/api/admin/announcements/${id}`, {
+      method: 'DELETE',
+      headers: await getAuthHeaders(),
+      body: '{}',
+    });
+    if (!response.ok) await parseError(response, 'Failed to delete announcement');
   },
 };
