@@ -36,6 +36,37 @@ interface UpdateItemStatusData {
   reason?: string;
 }
 
+// Prisma Decimal fields serialize as JSON strings (e.g. "4500"). Screens
+// call .toFixed() on prices, so normalize them to numbers at the boundary —
+// same convention as productsApi mapping Number(defaultSellingPrice).
+const toNumber = (value: unknown): number | undefined => {
+  if (value === null || value === undefined) return undefined;
+  const n = Number(value);
+  return Number.isNaN(n) ? undefined : n;
+};
+
+const normalizeItem = (item: any): Item => {
+  if (!item || typeof item !== 'object') return item;
+  return {
+    ...item,
+    costPrice: toNumber(item.costPrice),
+    sellingPrice: toNumber(item.sellingPrice),
+    product: item.product
+      ? { ...item.product, defaultSellingPrice: toNumber(item.product.defaultSellingPrice) }
+      : item.product,
+  } as Item;
+};
+
+const normalizeItemResponse = (body: any) => {
+  if (Array.isArray(body?.items)) {
+    return { ...body, items: body.items.map(normalizeItem) };
+  }
+  if (body?.item) {
+    return { ...body, item: normalizeItem(body.item) };
+  }
+  return body;
+};
+
 export const itemsApi = {
   async getItems(shopId: string, status?: string): Promise<{ items: Item[] }> {
     const headers = await getAuthHeaders();
@@ -52,7 +83,7 @@ export const itemsApi = {
       throw new Error(error.message || 'Failed to fetch items');
     }
 
-    return await response.json();
+    return normalizeItemResponse(await response.json());
   },
 
   async getItemById(itemId: string, shopId: string): Promise<{ item: Item }> {
@@ -68,7 +99,7 @@ export const itemsApi = {
       throw new Error(error.message || 'Failed to fetch item');
     }
 
-    return await response.json();
+    return normalizeItemResponse(await response.json());
   },
 
   async createItems(data: CreateItemData): Promise<{ items: Item[]; count: number }> {
@@ -85,7 +116,7 @@ export const itemsApi = {
       throw new Error(error.message || 'Failed to create items');
     }
 
-    return await response.json();
+    return normalizeItemResponse(await response.json());
   },
 
   async updateItemStatus(itemId: string, data: UpdateItemStatusData): Promise<{ item: Item }> {
@@ -102,7 +133,7 @@ export const itemsApi = {
       throw new Error(error.message || 'Failed to update item status');
     }
 
-    return await response.json();
+    return normalizeItemResponse(await response.json());
   },
 
   async getItemByQRCode(qrCode: string, shopId: string): Promise<{ item: Item }> {
@@ -118,6 +149,6 @@ export const itemsApi = {
       throw new Error(error.message || 'Failed to fetch item by QR code');
     }
 
-    return await response.json();
+    return normalizeItemResponse(await response.json());
   },
 };
