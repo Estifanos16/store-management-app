@@ -145,6 +145,31 @@ export default function AdminOverviewScreen() {
                 <StatTile title="Seller Memberships" value={stats.memberships?.SELLER ?? 0} icon={{ ios: 'person', android: 'person', web: 'person' }} color="primary" />
               </View>
             </View>
+            <View style={styles.cardsContainer}>
+              <View style={styles.tileWrapper}>
+                <StatTile title="New Shops (30d)" value={stats.newShops30d ?? 0} icon={{ ios: 'building.2.crop.circle', android: 'storefront', web: 'storefront' }} color="primary" />
+              </View>
+              <View style={styles.tileWrapper}>
+                <StatTile title="New Users (30d)" value={stats.newUsers30d ?? 0} icon={{ ios: 'person.badge.plus', android: 'person_add', web: 'person_add' }} color="primary" />
+              </View>
+            </View>
+            {stats.usersByStatus && (
+              <Card style={styles.card}>
+                <Text style={[styles.cardTitle, { color: colors.text }]}>User Account Status</Text>
+                <View style={styles.row}>
+                  <Text style={[styles.rowLabel, { color: colors.textSecondary }]}>Active</Text>
+                  <Text style={[styles.rowValue, { color: colors.text }]}>{stats.usersByStatus.active}</Text>
+                </View>
+                <View style={styles.row}>
+                  <Text style={[styles.rowLabel, { color: colors.textSecondary }]}>Suspended</Text>
+                  <Text style={[styles.rowValue, { color: colors.text }]}>{stats.usersByStatus.suspended}</Text>
+                </View>
+                <View style={styles.row}>
+                  <Text style={[styles.rowLabel, { color: colors.textSecondary }]}>Archived</Text>
+                  <Text style={[styles.rowValue, { color: colors.text }]}>{stats.usersByStatus.archived}</Text>
+                </View>
+              </Card>
+            )}
 
             <Text style={[styles.sectionTitle, { color: colors.text }]}>Sales & Revenue (net of returns)</Text>
             <View style={styles.cardsContainer}>

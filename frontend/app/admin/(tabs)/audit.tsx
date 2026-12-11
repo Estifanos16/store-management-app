@@ -30,16 +30,16 @@ export default function AdminAuditScreen() {
   const [logs, setLogs] = useState<AdminAuditLog[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
-  const [actionFilter, setActionFilter] = useState('');
-  const [debouncedFilter, setDebouncedFilter] = useState('');
+  const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    const timer = setTimeout(() => setDebouncedFilter(actionFilter), 400);
+    const timer = setTimeout(() => setDebouncedSearch(search), 400);
     return () => clearTimeout(timer);
-  }, [actionFilter]);
+  }, [search]);
 
   const loadLogs = useCallback(async (targetPage: number) => {
     try {
@@ -47,7 +47,7 @@ export default function AdminAuditScreen() {
       const data = await adminApi.getAuditLogs({
         page: targetPage,
         pageSize: PAGE_SIZE,
-        action: debouncedFilter || undefined,
+        q: debouncedSearch || undefined,
       });
       setLogs(data.logs);
       setTotal(data.total);
@@ -58,7 +58,7 @@ export default function AdminAuditScreen() {
       setIsLoading(false);
       setIsRefreshing(false);
     }
-  }, [debouncedFilter]);
+  }, [debouncedSearch]);
 
   useEffect(() => {
     const timer = setTimeout(() => loadLogs(1), 0);
@@ -86,10 +86,10 @@ export default function AdminAuditScreen() {
         <Text style={[styles.title, { color: colors.text }]}>Audit Logs</Text>
         <TextInput
           style={[styles.search, { backgroundColor: colors.card, borderColor: colors.border, color: colors.text }]}
-          placeholder="Filter by action (e.g. shop.status.update)..."
+          placeholder="Search actor, action or resource..."
           placeholderTextColor={colors.textSecondary}
-          value={actionFilter}
-          onChangeText={setActionFilter}
+          value={search}
+          onChangeText={setSearch}
           autoCapitalize="none"
         />
       </View>
